@@ -44,10 +44,12 @@ To stop it: `docker compose down`. This keeps your data.
 **Don't run `docker compose down -v`.** It deletes the HDFS, Kafka and Redis volumes.
 
 To check that HDFS works (health, folders, upload, Spark read/write): `bash scripts/verify_hdfs.sh`.
+To check that Kafka works (broker, topic, key→partition order, restart): `bash scripts/verify_kafka.sh`.
 
 ## Guides
 
 - [HDFS guide](docs/hdfs-guide.md): folder layout, uploading data, reading and writing from Spark, troubleshooting.
+- [Kafka guide](docs/kafka-guide.md): the event contract (topic, key, JSON schema), bootstrap addresses, producing and consuming, retention.
 
 ## Services and URLs
 
@@ -58,7 +60,7 @@ All ports are bound to `127.0.0.1` (local development only).
 | HDFS NameNode UI | Hadoop 3.4.1 | http://localhost:9870 |
 | HDFS (from containers) | | `hdfs://namenode:8020` |
 | Kafka (from containers) | 3.9.0, KRaft | `kafka:9092` |
-| Kafka (from your laptop) | | `localhost:9094` |
+| Kafka (from your laptop) | | `127.0.0.1:9094` (not `localhost`, see the [Kafka guide](docs/kafka-guide.md#bootstrap-addresses)) |
 | Kafka topic | | `shop-events`, 4 partitions, 7-day retention |
 | Redis | 7.4 | `localhost:6379` |
 | Flink UI | 1.20.0 + PyFlink | http://localhost:8081 (1 TaskManager, 4 slots) |
@@ -74,7 +76,7 @@ dashboard/    Streamlit app (calls the API)
 flink/        Flink image (PyFlink + Kafka connector); put streaming jobs in flink/jobs/
 spark/        Spark image (numpy, pandas, pyarrow, redis); put batch jobs in spark/jobs/
 config/       Hadoop and Spark config (core-site.xml, hdfs-site.xml, spark-defaults.conf)
-scripts/      helper scripts (verify_hdfs.sh)
+scripts/      helper scripts (verify_hdfs.sh, verify_kafka.sh, kafka_smoke_test.py)
 docs/         guides for teammates
 data/         local datasets (git-ignored); data/raw is mounted read-only in the namenode at /ingest
               and data/ in Spark at /local-data
@@ -82,7 +84,7 @@ data/         local datasets (git-ignored); data/raw is mounted read-only in the
 
 ## Shared contracts
 
-- **Kafka topic** `shop-events`: one event per message, with the same fields as the CSV columns.
+- **Kafka topic** `shop-events`: one JSON event per message, keyed by `user_session` (see the [Kafka guide](docs/kafka-guide.md)).
 - **HDFS layout**: `/recsys/raw`, `bronze`, `silver`, `gold`, `models` (see the [HDFS guide](docs/hdfs-guide.md)).
 - **Redis keys**:
   - `rec:session:{user_session}` (ZSET): live recommendations written by Flink
