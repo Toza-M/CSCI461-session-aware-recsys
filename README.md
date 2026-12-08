@@ -50,6 +50,7 @@ To send events into Kafka: `docker compose run --rm replayer --input /data/sampl
 
 ## Guides
 
+- **[CONTRACT](docs/CONTRACT.md): the shared formats between team members (start here).**
 - [Data guide](docs/data-guide.md): the REES46 dataset, column meanings, the shared sample (download, generate, validate, load into HDFS).
 - [HDFS guide](docs/hdfs-guide.md): folder layout, uploading data, reading and writing from Spark, troubleshooting.
 - [Kafka guide](docs/kafka-guide.md): the event contract (topic, key, JSON schema), bootstrap addresses, producing and consuming, retention.
@@ -90,11 +91,17 @@ data/         local datasets (git-ignored); data/raw is mounted read-only in the
 
 ## Shared contracts
 
-- **Kafka topic** `shop-events`: one JSON event per message, keyed by `user_session` (see the [Kafka guide](docs/kafka-guide.md)).
-- **HDFS layout**: `/recsys/raw`, `bronze`, `silver`, `gold`, `models` (see the [HDFS guide](docs/hdfs-guide.md)).
-- **Redis keys**:
-  - `rec:session:{user_session}` (ZSET): live recommendations written by Flink
-  - `popular` (ZSET): fallback written by the Spark batch job
+**[docs/CONTRACT.md](docs/CONTRACT.md) is the single source of truth** for every format the team
+hands over: the Kafka event, HDFS tables, event weights, Redis keys, the API response, ports and
+environment variables. Machine-readable schemas are in `contracts/`, and the shared tunable values
+are in `config/model.yml`. Check them with `python scripts/validate_contract.py` (needs
+`requirements-dev.txt` in a virtualenv). In short:
+
+- **Kafka topic** `shop-events`: one JSON event per message, keyed by `user_session`.
+- **HDFS**: `/recsys/{raw,bronze,silver,gold,models}`, with the proposed table names in CONTRACT.md section 3.
+- **Redis**: `cand:user:{user_id}`, `cand:item:{product_id}`, `popular` (sorted sets, batch) and
+  `rec:session:{session_id}` (JSON snapshot with a 30-minute TTL, written by Flink).
+- **Delay** = `written_at − last_sent_at` of a `rec:session:*` snapshot, in milliseconds.
 
 ## Useful commands
 

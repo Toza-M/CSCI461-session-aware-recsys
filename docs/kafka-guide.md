@@ -1,5 +1,8 @@
 # Kafka guide: the shared event contract
 
+The authoritative definition is section 2 of [CONTRACT.md](CONTRACT.md), with the schema in
+[`contracts/event.schema.json`](../contracts/event.schema.json). This guide explains how to use it.
+
 > **⚠️ CHANGE (Task 5, replayer): schema update for Flink (Member 3)**
 >
 > 1. **New field `event_ts`** (integer): `event_time` as epoch **milliseconds** (UTC). Use it for
@@ -64,7 +67,7 @@ same reason.
 | `price` | number | `33.2` | |
 | `user_id` | integer | `554748717` | |
 | `user_session` | string | `"9333dfbd-b87a-4708-9857-6336556b0fcc"` | Also the message key |
-| `sent_at` | integer | `1796692800123` | Epoch **milliseconds**, set by the replayer right before sending. Flink uses `now - sent_at` to measure end-to-end delay. |
+| `sent_at` | integer | `1796692800123` | Epoch **milliseconds**, set by the replayer right before sending. Flink copies it into `rec:session:*` as `last_sent_at`. Delay = `written_at − last_sent_at` (see [CONTRACT.md](CONTRACT.md) section 5). |
 
 **Record timestamp:** leave the Kafka record timestamp at its default (the send time). **Don't set
 it to `event_time`.** Retention is measured from the record timestamp, so 2019 timestamps would
