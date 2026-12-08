@@ -199,8 +199,17 @@ class Replayer:
                 if row_number <= a.skip_rows:
                     continue
                 if self.stop_reason:
-                    row_number -= 1           # this row was not processed
                     break
+                # window check on the raw line first (event_time is the fixed-width first field),
+                # so skipping millions of rows before --start does not pay for CSV parsing
+                if (a.start or a.end) and not line.startswith('"'):
+                    if a.end and line[:19] >= a.end and a.sorted_input:
+                        self.stop_reason = "end of window"
+                        break
+                    if not in_window(line, a.start, a.end):
+                        self.out_of_window += 1
+                        self.last_row = row_number
+                        continue
                 try:
                     row = next(csv.reader([line]))
                 except (csv.Error, StopIteration) as exc:
@@ -208,11 +217,7 @@ class Replayer:
                     self.last_row = row_number
                     continue
 
-                if row and (a.start or a.end):
-                    if a.end and row[0][:19] >= a.end and a.sorted_input:
-                        self.stop_reason = "end of window"
-                        row_number -= 1
-                        break
+                if row and (a.start or a.end) and line.startswith('"'):    # rare quoted first field
                     if not in_window(row[0], a.start, a.end):
                         self.out_of_window += 1
                         self.last_row = row_number
@@ -231,8 +236,7 @@ class Replayer:
                     if first_ts is None:
                         first_ts = event["event_ts"]
                     self.wait_until(realtime_offset(first_ts, event["event_ts"], a.speedup))
-                if self.stop_reason:          # Ctrl+C arrived while waiting
-                    row_number -= 1
+                if self.stop_reason:          # Ctrl+C arrived while waiting: row not sent
                     break
 
                 value = encode_event(event, int(time.time() * 1000))   # sent_at right before send

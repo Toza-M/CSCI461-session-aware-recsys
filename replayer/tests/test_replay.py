@@ -153,6 +153,17 @@ def test_skip_rows_and_max_events_resume_without_gaps():
     assert ids == [f"unit:{i}" for i in range(1, 11)]          # nothing lost, nothing doubled
 
 
+def test_window_filters_rows_and_stops_at_end():
+    def at(ts):
+        return ",".join([ts] + GOOD[1:])
+    lines = [at("2019-11-23 23:59:59 UTC"), at("2019-11-24 00:00:00 UTC"),
+             at("2019-11-30 23:59:59 UTC"), at("2019-12-01 00:00:00 UTC"), at("2019-12-01 00:00:01 UTC")]
+    rc, r, sent = run_replayer(lines, "--start", "2019-11-24", "--end", "2019-12-01")
+    assert rc == 0
+    assert [m["event_id"] for _, _, m in sent] == ["unit:2", "unit:3"]
+    assert r.out_of_window == 1 and r.stop_reason == "end of window" and r.last_row == 3
+
+
 def test_key_is_user_session_and_sent_at_set():
     _, _, sent = run_replayer([",".join(GOOD)])
     topic, key, msg = sent[0]
