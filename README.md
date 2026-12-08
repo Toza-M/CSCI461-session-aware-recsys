@@ -43,6 +43,12 @@ docker compose up -d --build api dashboard
 To stop it: `docker compose down`. This keeps your data.
 **Don't run `docker compose down -v`.** It deletes the HDFS, Kafka and Redis volumes.
 
+To check that HDFS works (health, folders, upload, Spark read/write): `bash scripts/verify_hdfs.sh`.
+
+## Guides
+
+- [HDFS guide](docs/hdfs-guide.md): folder layout, uploading data, reading and writing from Spark, troubleshooting.
+
 ## Services and URLs
 
 All ports are bound to `127.0.0.1` (local development only).
@@ -68,13 +74,16 @@ dashboard/    Streamlit app (calls the API)
 flink/        Flink image (PyFlink + Kafka connector); put streaming jobs in flink/jobs/
 spark/        Spark image (numpy, pandas, pyarrow, redis); put batch jobs in spark/jobs/
 config/       Hadoop and Spark config (core-site.xml, hdfs-site.xml, spark-defaults.conf)
-data/         local datasets (git-ignored); mounted read-only into Spark at /local-data
+scripts/      helper scripts (verify_hdfs.sh)
+docs/         guides for teammates
+data/         local datasets (git-ignored); data/raw is mounted read-only in the namenode at /ingest
+              and data/ in Spark at /local-data
 ```
 
 ## Shared contracts
 
 - **Kafka topic** `shop-events`: one event per message, with the same fields as the CSV columns.
-- **HDFS layout**: `/recsys/raw`, `bronze`, `silver`, `gold`, `models`.
+- **HDFS layout**: `/recsys/raw`, `bronze`, `silver`, `gold`, `models` (see the [HDFS guide](docs/hdfs-guide.md)).
 - **Redis keys**:
   - `rec:session:{user_session}` (ZSET): live recommendations written by Flink
   - `popular` (ZSET): fallback written by the Spark batch job
