@@ -46,12 +46,14 @@ To stop it: `docker compose down`. This keeps your data.
 
 To check that HDFS works (health, folders, upload, Spark read/write): `bash scripts/verify_hdfs.sh`.
 To check that Kafka works (broker, topic, key→partition order, restart): `bash scripts/verify_kafka.sh`.
+To send events into Kafka: `docker compose run --rm replayer --input /data/sample/tiny.csv --mode rate --rate 100` (see the [replayer README](replayer/README.md)).
 
 ## Guides
 
 - [Data guide](docs/data-guide.md): the REES46 dataset, column meanings, the shared sample (download, generate, validate, load into HDFS).
 - [HDFS guide](docs/hdfs-guide.md): folder layout, uploading data, reading and writing from Spark, troubleshooting.
 - [Kafka guide](docs/kafka-guide.md): the event contract (topic, key, JSON schema), bootstrap addresses, producing and consuming, retention.
+- [Replayer](replayer/README.md): sends CSV events to Kafka as live traffic (rate, fast and realtime modes, resume after a crash).
 
 ## Services and URLs
 
@@ -74,6 +76,7 @@ All ports are bound to `127.0.0.1` (local development only).
 
 ```
 api/          FastAPI serving app (reads Redis)
+replayer/     CSV -> Kafka replayer (compose profile "replay": docker compose run --rm replayer ...)
 dashboard/    Streamlit app (calls the API)
 flink/        Flink image (PyFlink + Kafka connector); put streaming jobs in flink/jobs/
 spark/        Spark image (numpy, pandas, pyarrow, redis); put batch jobs in spark/jobs/
