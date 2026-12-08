@@ -1,0 +1,109 @@
+# Session-aware real-time recommender (CSCI461)
+
+A Big Data course project that recommends products to a shopper **during their current session**.
+Clickstream events (`view`, `cart`, `purchase`) are replayed into Kafka. Flink keeps per-session
+state and writes live recommendations to Redis. Spark trains batch models on the full history in
+HDFS and writes a popularity fallback. A FastAPI service serves recommendations, and a Streamlit
+dashboard shows them.
+
+**Dataset:** e-commerce behavior logs from a multi-category online store, Oct and Nov 2019
+(`2019-Oct.csv`, `2019-Nov.csv`, about 14.7 GB in total). Columns:
+`event_time, event_type, product_id, category_id, category_code, brand, price, user_id, user_session`.
+Put the files in `data/raw/`. That folder is git-ignored, so **never commit data**.
+
+## Architecture
+
+```
+data/raw CSV ──► Kafka (shop-events) ──► Flink (session state) ──► Redis rec:session:{id}
+      │                                                                   ▲
+      └──► HDFS /recsys/{raw,bronze,silver,gold,models} ──► Spark ──► Redis popular
+                                                                          │
+                                         FastAPI /recommend ◄─────────────┘ ──► Streamlit
+```
+
+## Quick start
+
+Requirements: Docker Desktop with **at least 10 GB of memory** (Settings > Resources).
+
+```bash
+docker compose up -d --build      # first build takes about 5 min (PyFlink)
+docker compose ps -a              # everything Up; hdfs-init and kafka-init show Exited (0)
+```
+
+To start it layer by layer (easier to debug):
+
+```bash
+docker compose up -d namenode datanode hdfs-init
+docker compose up -d kafka kafka-init redis
+docker compose up -d --build flink-jobmanager flink-taskmanager
+docker compose up -d --build spark-master spark-worker
+docker compose up -d --build api dashboard
+```
+
+To stop it: `docker compose down`. This keeps your data.
+**Don't run `docker compose down -v`.** It deletes the HDFS, Kafka and Redis volumes.
+
+## Services and URLs
+
+All ports are bound to `127.0.0.1` (local development only).
+
+| Service | Version | URL / address |
+|---|---|---|
+| HDFS NameNode UI | Hadoop 3.4.1 | http://localhost:9870 |
+| HDFS (from containers) | | `hdfs://namenode:8020` |
+| Kafka (from containers) | 3.9.0, KRaft | `kafka:9092` |
+| Kafka (from your laptop) | | `localhost:9094` |
+| Kafka topic | | `shop-events`, 4 partitions, 7-day retention |
+| Redis | 7.4 | `localhost:6379` |
+| Flink UI | 1.20.0 + PyFlink | http://localhost:8081 (1 TaskManager, 4 slots) |
+| Spark master UI | 3.5.3 | http://localhost:8080 (worker UI on 8082, driver UI on 4040) |
+| API | FastAPI | http://localhost:8000/health, http://localhost:8000/docs |
+| Dashboard | Streamlit | http://localhost:8501 |
+
+## Repository layout
+
+```
+api/          FastAPI serving app (reads Redis)
+dashboard/    Streamlit app (calls the API)
+flink/        Flink image (PyFlink + Kafka connector); put streaming jobs in flink/jobs/
+spark/        Spark image (numpy, pandas, pyarrow, redis); put batch jobs in spark/jobs/
+config/       Hadoop and Spark config (core-site.xml, hdfs-site.xml, spark-defaults.conf)
+data/         local datasets (git-ignored); mounted read-only into Spark at /local-data
+```
+
+## Shared contracts
+
+- **Kafka topic** `shop-events`: one event per message, with the same fields as the CSV columns.
+- **HDFS layout**: `/recsys/raw`, `bronze`, `silver`, `gold`, `models`.
+- **Redis keys**:
+  - `rec:session:{user_session}` (ZSET): live recommendations written by Flink
+  - `popular` (ZSET): fallback written by the Spark batch job
+
+## Useful commands
+
+```bash
+# HDFS
+docker compose exec namenode hdfs dfs -ls /recsys
+
+# Kafka: list topics, then read messages
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server kafka:9092 --topic shop-events --from-beginning --max-messages 5
+
+# Redis
+docker compose exec redis redis-cli ping
+
+# Spark shell (uses the cluster at spark://spark-master:7077)
+docker compose exec spark-master /opt/spark/bin/spark-shell
+docker compose exec spark-master /opt/spark/bin/pyspark
+
+# Submit a PySpark job placed in spark/jobs/
+docker compose exec spark-master /opt/spark/bin/spark-submit /opt/spark-apps/<job>.py
+
+# Submit a PyFlink job placed in flink/jobs/
+docker compose exec flink-jobmanager flink run -py /opt/flink/jobs/<job>.py
+```
+
+> **Windows and Git Bash:** add `MSYS_NO_PATHCONV=1` before `docker compose exec ...`. Otherwise
+> paths like `/opt/kafka/...` are rewritten into Windows paths and the command fails.
+> PowerShell doesn't have this problem.

@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---- Project: never commit datasets ----
+data/
+*.csv
+*.csv.gz
+*.parquet
+*.zip
