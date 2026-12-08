@@ -47,7 +47,7 @@ Inside the stack, `data/raw/` appears as `/ingest` in the namenode, and `data/` 
 | `data/sample/sample_nov_replay.csv` | 1% of sessions from Nov 24–30, for replayer tests | 116,144 | 27,484 | 15 MB | No, generate it |
 | `data/sample/tiny.csv` | Unit tests (1,852 rows, all of October) | 1,852 | 438 | 250 KB | **Yes** |
 
-> **📥 Download `sample_oct.csv`:** `<!-- PASTE THE SHARED-DRIVE LINK HERE -->`
+> **📥 Download `sample_oct.csv`:** `https://drive.google.com/drive/folders/1Aa29cPoJ9Ta_Eq-PbT4elAXps1rW_Kjh?usp=sharing>`
 >
 > Save it as `data/sample/sample_oct.csv`. To check the download, the SHA-256 should be
 > `ac0d4802f21a577aa9e2980ee5cdb162208a0fc1773f012df16b4e2dbef1b8dc`
