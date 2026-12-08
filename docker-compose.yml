@@ -41,6 +41,7 @@ services:
       - ./config/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
       - namenode-data:/hadoop/dfs/name
       - ./data:/local-data:ro     # local files, so you can `hdfs dfs -put /local-data/...` (not /data: the image chmods /data at startup)
+      - ./data/raw:/ingest:ro     # raw datasets: `hdfs dfs -put /ingest/<file>.csv /recsys/raw/`
     healthcheck:
       test: ["CMD", "bash", "-c", "echo > /dev/tcp/localhost/9870"]
       interval: 10s
