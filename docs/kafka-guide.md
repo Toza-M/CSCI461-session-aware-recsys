@@ -1,5 +1,18 @@
 # Kafka guide: the shared event contract
 
+> **⚠️ CHANGE (Task 5, replayer): schema update for Flink (Member 3)**
+>
+> 1. **New field `event_ts`** (integer): `event_time` as epoch **milliseconds** (UTC). Use it for
+>    Flink event time and watermarks, instead of parsing the `event_time` string.
+> 2. **`event_id` format changed** from `"2019-Oct:000000001"` to **`"<file name>:<row number>"`**
+>    with no zero padding, for example `"2019-Oct:1"`, `"sample_oct:42"` or `"tiny:56"`. The file
+>    name is without `.csv`/`.csv.gz`. An event_id is stable for a given input file (a re-sent row
+>    gets the same id, so de-duplicate on it), but it is **not** comparable across files: the
+>    same event replayed from `sample_oct.csv` and from `2019-Oct.csv` gets different ids.
+>
+> Unchanged: the topic, the key (`user_session`), the 9 CSV columns and their types, and `sent_at`.
+> The Flink SQL table below now includes `event_ts` and a watermark.
+
 Kafka carries the live clickstream. **The replayer** (Member 1) reads the REES46 CSVs and
 produces one message per event. **Flink** (Member 3) consumes them to build per-session
 recommendations. This page is the contract between the two. If you change anything here,
@@ -40,8 +53,9 @@ same reason.
 
 | Field | JSON type | Example | Notes |
 |---|---|---|---|
-| `event_id` | string | `"2019-Oct:000000001"` | Unique, assigned by the replayer as `<file>:<row number>`, so a re-replay produces the same ids (Flink can deduplicate) |
+| `event_id` | string | `"tiny:56"` | `<file name without .csv/.csv.gz>:<data row number>` (row 1 = first row after the header). Same file and row means the same id on every replay, so Flink can de-duplicate on it. |
 | `event_time` | string | `"2019-10-01 00:00:00 UTC"` | Original time from the CSV, unchanged |
+| `event_ts` | integer | `1569888000000` | `event_time` as epoch **milliseconds** (UTC). Use it for event time and watermarks. |
 | `event_type` | string | `"view"` | One of `view`, `cart`, `purchase` |
 | `product_id` | integer | `3900821` | |
 | `category_id` | integer | `2053013552326770905` | 19 digits: parse as a **64-bit integer** (`BIGINT` / `long`), never as a float |
@@ -58,25 +72,28 @@ look about 7 years old, and Kafka would delete those messages within minutes.
 
 ### Example message
 
-Key: `9333dfbd-b87a-4708-9857-6336556b0fcc`
+A real message produced by the replayer from `data/sample/tiny.csv`, row 56.
+
+Key: `e4186a81-a39a-4bea-9ab6-ca5476dd4cc6`
 
 ```json
 {
-  "event_id": "2019-Oct:000000004",
-  "event_time": "2019-10-01 00:01:00 UTC",
-  "event_type": "cart",
-  "product_id": 3900821,
-  "category_id": 2053013552326770905,
-  "category_code": "appliances.environment.water_heater",
-  "brand": "aqua",
-  "price": 33.2,
-  "user_id": 554748717,
-  "user_session": "9333dfbd-b87a-4708-9857-6336556b0fcc",
-  "sent_at": 1796692800123
+  "event_id": "tiny:56",
+  "event_time": "2019-10-01 20:58:28 UTC",
+  "event_ts": 1569963508000,
+  "event_type": "view",
+  "product_id": 12800524,
+  "category_id": 2053013552788144369,
+  "category_code": null,
+  "brand": null,
+  "price": 6.97,
+  "user_id": 520206624,
+  "user_session": "e4186a81-a39a-4bea-9ab6-ca5476dd4cc6",
+  "sent_at": 1796698637068
 }
 ```
 
-(The replayer sends it on one line. It's pretty-printed here only for reading.)
+(The replayer sends it on one line, with the fields in this order. It's pretty-printed here only for reading.)
 
 ## Producing and consuming
 
@@ -105,23 +122,17 @@ docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-se
 The separator is `|` because the JSON contains `:` characters. In Git Bash, put
 `MSYS_NO_PATHCONV=1` before these commands.
 
-### Python on your laptop (uses `127.0.0.1:9094`)
+### The replayer (the real producer)
 
-```python
-import json, time
-from kafka import KafkaProducer          # pip install kafka-python (in a virtualenv)
+Real events come from the replayer, which follows this contract exactly. See
+[replayer/README.md](../replayer/README.md).
 
-producer = KafkaProducer(bootstrap_servers="127.0.0.1:9094", linger_ms=5)
-event = {...}                           # the 9 CSV columns + event_id
-event["sent_at"] = int(time.time() * 1000)
-producer.send("shop-events",
-              key=event["user_session"].encode(),
-              value=json.dumps(event, separators=(",", ":")).encode())
-producer.flush()
+```bash
+docker compose run --rm replayer --input /data/sample/tiny.csv --mode rate --rate 100
 ```
 
-[scripts/kafka_smoke_test.py](../scripts/kafka_smoke_test.py) is a complete working
-producer and consumer example.
+[scripts/kafka_smoke_test.py](../scripts/kafka_smoke_test.py) is a minimal Python producer
+and consumer example for laptop experiments (uses `127.0.0.1:9094`).
 
 ### Flink SQL (inside the stack, uses `kafka:9092`)
 
@@ -131,6 +142,7 @@ The Kafka connector jar is already in the Flink image.
 CREATE TABLE shop_events (
   event_id      STRING,
   event_time    STRING,
+  event_ts      BIGINT,
   event_type    STRING,
   product_id    BIGINT,
   category_id   BIGINT,
@@ -139,7 +151,9 @@ CREATE TABLE shop_events (
   price         DOUBLE,
   user_id       BIGINT,
   user_session  STRING,
-  sent_at       BIGINT
+  sent_at       BIGINT,
+  ts AS TO_TIMESTAMP_LTZ(event_ts, 3),                -- event time from event_ts
+  WATERMARK FOR ts AS ts - INTERVAL '5' SECOND
 ) WITH (
   'connector' = 'kafka',
   'topic' = 'shop-events',
@@ -167,7 +181,8 @@ python scripts/kafka_smoke_test.py --count 100000   # from your laptop: connect 
 create it first:
 `docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic shop-events-test --partitions 4 --replication-factor 1`
 
-As a rough reference, one Python producer on a laptop sends about 27,000 msg/s.
+As a rough reference, the replayer in `fast` mode sends about 46,000 events/s from Docker and
+about 55,000 events/s from a laptop. kafka-python in the smoke test reaches about 27,000 msg/s.
 
 ## Retention and replays
 
