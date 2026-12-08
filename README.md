@@ -10,6 +10,7 @@ dashboard shows them.
 (`2019-Oct.csv`, `2019-Nov.csv`, about 14.7 GB in total). Columns:
 `event_time, event_type, product_id, category_id, category_code, brand, price, user_id, user_session`.
 Put the files in `data/raw/`. That folder is git-ignored, so **never commit data**.
+No full files yet? Start with the shared session-based sample. See the [data guide](docs/data-guide.md).
 
 ## Architecture
 
@@ -48,6 +49,7 @@ To check that Kafka works (broker, topic, key→partition order, restart): `bash
 
 ## Guides
 
+- [Data guide](docs/data-guide.md): the REES46 dataset, column meanings, the shared sample (download, generate, validate, load into HDFS).
 - [HDFS guide](docs/hdfs-guide.md): folder layout, uploading data, reading and writing from Spark, troubleshooting.
 - [Kafka guide](docs/kafka-guide.md): the event contract (topic, key, JSON schema), bootstrap addresses, producing and consuming, retention.
 
@@ -76,10 +78,11 @@ dashboard/    Streamlit app (calls the API)
 flink/        Flink image (PyFlink + Kafka connector); put streaming jobs in flink/jobs/
 spark/        Spark image (numpy, pandas, pyarrow, redis); put batch jobs in spark/jobs/
 config/       Hadoop and Spark config (core-site.xml, hdfs-site.xml, spark-defaults.conf)
-scripts/      helper scripts (verify_hdfs.sh, verify_kafka.sh, kafka_smoke_test.py)
+scripts/      helper scripts (verify_hdfs.sh, verify_kafka.sh, kafka_smoke_test.py,
+              make_sample.py, validate_sample.py)
 docs/         guides for teammates
 data/         local datasets (git-ignored); data/raw is mounted read-only in the namenode at /ingest
-              and data/ in Spark at /local-data
+              and data/ in Spark at /local-data. Only data/sample/tiny.csv is committed.
 ```
 
 ## Shared contracts
