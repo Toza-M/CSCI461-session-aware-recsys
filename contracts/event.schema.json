@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Toza-M/CSCI461-session-aware-recsys/contracts/event.schema.json",
+  "title": "Kafka event (topic shop-events)",
+  "description": "Value of one message on Kafka topic shop-events. Key = user_session (UTF-8). Producer: replayer (Member 1). Consumer: Flink (Member 3). See docs/CONTRACT.md section 2.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "event_time", "event_ts", "event_type", "product_id", "category_id",
+               "category_code", "brand", "price", "user_id", "user_session", "sent_at"],
+  "properties": {
+    "event_id": {
+      "description": "<source file name without .csv/.csv.gz>:<data row number, 1-based>. Stable per source row: de-duplicate on it.",
+      "type": "string",
+      "pattern": "^[^:]+:[1-9][0-9]*$"
+    },
+    "event_time": {
+      "description": "Original REES46 event_time string, unchanged (UTC).",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC$"
+    },
+    "event_ts": {
+      "description": "event_time as epoch milliseconds (UTC). Use for event time and watermarks.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "event_type": {
+      "type": "string",
+      "enum": ["view", "cart", "purchase"]
+    },
+    "product_id": {"type": "integer", "minimum": 0},
+    "category_id": {
+      "description": "Up to 19 digits: read as a 64-bit integer (BIGINT/long), never a float.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "category_code": {
+      "description": "Category path, null when empty in the source CSV.",
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "brand": {
+      "description": "Lower-case brand, null when empty in the source CSV.",
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "price": {"type": "number", "minimum": 0},
+    "user_id": {"type": "integer", "minimum": 0},
+    "user_session": {
+      "description": "Session id; also the Kafka message key. Called session_id in Redis and the API.",
+      "type": "string",
+      "minLength": 1
+    },
+    "sent_at": {
+      "description": "Epoch milliseconds, set by the replayer immediately before sending.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

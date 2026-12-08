@@ -1,0 +1,10 @@
+{
+  "_invalid_because": "written_at is missing (delay cannot be computed) and model_version does not follow als_YYYYMMDD_HHMM",
+  "session_id": "e4186a81-a39a-4bea-9ab6-ca5476dd4cc6",
+  "items": [
+    {"product_id": 12800524, "score": 0.912}
+  ],
+  "model_version": "v2",
+  "last_event_id": "tiny:56",
+  "last_sent_at": 1796698637068
+}

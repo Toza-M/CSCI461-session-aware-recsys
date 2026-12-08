@@ -1,0 +1,16 @@
+{
+  "session_id": "e4186a81-a39a-4bea-9ab6-ca5476dd4cc6",
+  "source": "session",
+  "k": 10,
+  "items": [
+    {"product_id": 12800524, "score": 0.912},
+    {"product_id": 12800519, "score": 0.874},
+    {"product_id": 12800544, "score": 0.731},
+    {"product_id": 12801093, "score": 0.655},
+    {"product_id": 12800006, "score": 0.602}
+  ],
+  "model_version": "als_20261208_1430",
+  "last_event_id": "tiny:56",
+  "written_at": 1796698637312,
+  "delay_ms": 244
+}

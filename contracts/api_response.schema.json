@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Toza-M/CSCI461-session-aware-recsys/contracts/api_response.schema.json",
+  "title": "Response of GET /recommendations/{session_id}?k=10 (PROPOSED - owner to confirm)",
+  "description": "Owner: API (Member 4). Consumers: dashboard, evaluation. source=session when rec:session:{session_id} exists in Redis; source=popular (fallback from the popular key) otherwise. See docs/CONTRACT.md section 6.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["session_id", "source", "k", "items", "model_version", "last_event_id", "written_at", "delay_ms"],
+  "properties": {
+    "session_id": {"type": "string", "minLength": 1},
+    "source": {"type": "string", "enum": ["session", "popular"]},
+    "k": {"description": "Requested number of items (1-100).", "type": "integer", "minimum": 1, "maximum": 100},
+    "items": {
+      "description": "Best first, at most k items.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["product_id", "score"],
+        "properties": {
+          "product_id": {"type": "integer", "minimum": 0},
+          "score": {"type": "number"}
+        }
+      }
+    },
+    "model_version": {"type": ["string", "null"]},
+    "last_event_id": {"type": ["string", "null"]},
+    "written_at": {"description": "Copied from the Redis snapshot (epoch ms).", "type": ["integer", "null"]},
+    "delay_ms": {"description": "written_at - last_sent_at of the snapshot (ms).", "type": ["integer", "null"]}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"source": {"const": "session"}}},
+      "then": {
+        "properties": {
+          "model_version": {"type": "string", "pattern": "^als_[0-9]{8}_[0-9]{4}$"},
+          "last_event_id": {"type": "string", "pattern": "^[^:]+:[1-9][0-9]*$"},
+          "written_at": {"type": "integer", "minimum": 0},
+          "delay_ms": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"source": {"const": "popular"}}},
+      "then": {
+        "properties": {
+          "model_version": {"type": "null"},
+          "last_event_id": {"type": "null"},
+          "written_at": {"type": "null"},
+          "delay_ms": {"type": "null"}
+        }
+      }
+    }
+  ]
+}

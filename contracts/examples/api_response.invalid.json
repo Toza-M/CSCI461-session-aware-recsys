@@ -1,0 +1,8 @@
+{
+  "_invalid_because": "this is what the current placeholder API returns: product_id as a string and no k/model_version/last_event_id/written_at/delay_ms",
+  "session_id": "e4186a81-a39a-4bea-9ab6-ca5476dd4cc6",
+  "source": "popular",
+  "items": [
+    {"product_id": "1004767", "score": 31857.0}
+  ]
+}
