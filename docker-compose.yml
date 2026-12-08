@@ -101,9 +101,11 @@ services:
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       # kafka:9092      -> used by other containers
-      # localhost:9094  -> used by tools running on your laptop
+      # 127.0.0.1:9094  -> used by tools running on your laptop
+      # Advertise 127.0.0.1, not localhost: on Windows/macOS "localhost" resolves to IPv6 ::1 first,
+      # but Docker publishes the port on IPv4 127.0.0.1 only, so clients would time out.
       KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:9094
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://localhost:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://127.0.0.1:9094
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
