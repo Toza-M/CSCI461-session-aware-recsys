@@ -1,0 +1,14 @@
+{
+  "event_id": "tiny:56",
+  "event_time": "2019-10-01 20:58:28 UTC",
+  "event_ts": 1569963508000,
+  "event_type": "view",
+  "product_id": 12800524,
+  "category_id": 2053013552788144369,
+  "category_code": null,
+  "brand": null,
+  "price": 6.97,
+  "user_id": 520206624,
+  "user_session": "e4186a81-a39a-4bea-9ab6-ca5476dd4cc6",
+  "sent_at": 1796698637068
+}

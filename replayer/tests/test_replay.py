@@ -75,6 +75,7 @@ def test_malformed_rows_raise():
         "bad event_time": ["2019-13-45 99:00:00 UTC"] + GOOD[1:],
         "short event_time": ["2019-10-01"] + GOOD[1:],
         "unknown event_type": GOOD[:1] + ["click"] + GOOD[2:],
+        "not in contract": GOOD[:1] + ["remove_from_cart"] + GOOD[2:],
         "empty session": GOOD[:8] + [""],
     }
     for name, row in bad.items():

@@ -25,7 +25,11 @@ off for local development).
 | `/recsys/gold` | Tables ready for features and models (user–item interactions, popularity, aggregates) | Spark/SQL |
 | `/recsys/models` | Trained models (for example ALS) and their metadata | Spark ML |
 
-Name output folders after the dataset, for example `/recsys/silver/events`, and don't start
+The table names, columns and partitioning inside these folders (`bronze/events`,
+`silver/events_clean`, `gold/user_item_interactions`, `gold/popularity`, `gold/co_view`,
+`models/als/<model_version>/`) are defined in section 3 of [CONTRACT.md](CONTRACT.md).
+
+Name output folders after the dataset, for example `/recsys/silver/events_clean`, and don't start
 names with `_` or `.`. **Spark and Hadoop treat those files as hidden and skip them.**
 
 ## Upload a file

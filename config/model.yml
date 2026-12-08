@@ -1,0 +1,31 @@
+# Shared model and ranking settings: the ONLY place these numbers live (docs/CONTRACT.md sections 4-5).
+# Read by Spark jobs (Member 2) and the Flink job (Member 3) via the path in $MODEL_CONFIG
+# (/opt/recsys/config/model.yml inside the spark-* and flink-* containers). Never copy these values into code.
+#
+# Status: PROPOSED - owner (Member 2) to confirm. Change via a PR that also updates docs/CONTRACT.md.
+version: 1
+
+# Implicit-feedback weight per event type (gold/user_item_interactions.weight = sum of these)
+event_weights:
+  view: 1
+  cart: 3
+  purchase: 5
+
+# Candidate score = sum(weight * component); each component is scaled to [0, 1]
+# by dividing by its maximum within the session's candidate list (0 if the item has no such score).
+score_weights:
+  als: 0.35                 # cand:user:{user_id}
+  session_similarity: 0.35  # similarity of the item to items seen in the current session
+  co_view: 0.20             # cand:item:{product_id} of the session's recent items
+  popularity: 0.10          # popular
+
+candidates:
+  als_top_n: 100            # members per cand:user:{user_id}
+  co_view_top_n: 50         # members per cand:item:{product_id}
+  popular_top_n: 100        # members of popular
+
+session:
+  recommendations_top_k: 10 # items in rec:session:{session_id}
+  ttl_seconds: 1800         # TTL of rec:session:{session_id} (30 minutes)
+
+model_version_format: "als_%Y%m%d_%H%M"   # e.g. als_20261208_1430 (UTC time the model was trained)

@@ -1,0 +1,14 @@
+{
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "source": "popular",
+  "k": 3,
+  "items": [
+    {"product_id": 1004767, "score": 31857.0},
+    {"product_id": 1004856, "score": 28944.0},
+    {"product_id": 1005115, "score": 26203.0}
+  ],
+  "model_version": null,
+  "last_event_id": null,
+  "written_at": null,
+  "delay_ms": null
+}

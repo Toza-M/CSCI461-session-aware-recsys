@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Toza-M/CSCI461-session-aware-recsys/contracts/session_recommendation.schema.json",
+  "title": "Redis value of rec:session:{session_id} (PROPOSED - owners to confirm)",
+  "description": "JSON string stored with SET rec:session:{session_id} <json> EX 1800. Full snapshot, overwritten on every update. Writer: Flink (Member 3). Reader: API (Member 4). Delay = written_at - last_sent_at (ms). See docs/CONTRACT.md section 5.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["session_id", "items", "model_version", "last_event_id", "last_sent_at", "written_at"],
+  "properties": {
+    "session_id": {
+      "description": "The user_session value from the Kafka events.",
+      "type": "string",
+      "minLength": 1
+    },
+    "items": {
+      "description": "Top recommendations, best first (score descending), at most 10, no duplicate product_id.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["product_id", "score"],
+        "properties": {
+          "product_id": {"type": "integer", "minimum": 0},
+          "score": {"type": "number"}
+        }
+      }
+    },
+    "model_version": {
+      "description": "Version of the ALS model whose candidates were used, e.g. als_20261208_1430.",
+      "type": "string",
+      "pattern": "^als_[0-9]{8}_[0-9]{4}$"
+    },
+    "last_event_id": {
+      "description": "event_id of the newest event included in this snapshot.",
+      "type": "string",
+      "pattern": "^[^:]+:[1-9][0-9]*$"
+    },
+    "last_sent_at": {
+      "description": "sent_at (epoch ms) of that event, copied from the Kafka message.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "written_at": {
+      "description": "Epoch ms, wall clock of the Flink task immediately before the Redis write.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

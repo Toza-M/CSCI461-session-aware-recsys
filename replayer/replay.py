@@ -20,7 +20,7 @@ import time
 
 COLUMNS = ["event_time", "event_type", "product_id", "category_id", "category_code",
            "brand", "price", "user_id", "user_session"]
-EVENT_TYPES = {"view", "cart", "purchase", "remove_from_cart"}   # remove_from_cart exists in later months
+EVENT_TYPES = {"view", "cart", "purchase"}   # = contracts/event.schema.json; other values are skipped as malformed
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$")
 PROGRESS_EVERY = 10_000
 MAX_WARNINGS = 20

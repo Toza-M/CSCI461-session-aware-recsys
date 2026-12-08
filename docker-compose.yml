@@ -18,6 +18,16 @@ x-hadoop: &hadoop
     - ./config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
     - ./config/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
 
+# Addresses and config every Spark/Flink job reads from the environment (docs/CONTRACT.md section 8).
+# Jobs must read these instead of hard-coding hosts, ports or paths.
+x-recsys-env: &recsys-env
+  KAFKA_BOOTSTRAP: kafka:9092
+  KAFKA_TOPIC: shop-events
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  HDFS_URI: hdfs://namenode:8020
+  MODEL_CONFIG: /opt/recsys/config/model.yml
+
 services:
   # ---------------------------------------------------------------- HDFS
   namenode:
@@ -184,6 +194,7 @@ services:
     hostname: flink-jobmanager
     command: jobmanager
     environment:
+      <<: *recsys-env
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: flink-jobmanager
         jobmanager.memory.process.size: 1024m
@@ -192,6 +203,7 @@ services:
       - "127.0.0.1:8081:8081"     # Flink web UI
     volumes:
       - ./flink/jobs:/opt/flink/jobs
+      - ./config/model.yml:/opt/recsys/config/model.yml:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:8081/overview > /dev/null"]
       interval: 10s
@@ -208,12 +220,14 @@ services:
       flink-jobmanager:
         condition: service_healthy
     environment:
+      <<: *recsys-env
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: flink-jobmanager
         taskmanager.numberOfTaskSlots: 4
         taskmanager.memory.process.size: 1536m
     volumes:
       - ./flink/jobs:/opt/flink/jobs
+      - ./config/model.yml:/opt/recsys/config/model.yml:ro
 
   # ---------------------------------------------------------------- Spark (standalone)
   spark-master:
@@ -227,8 +241,11 @@ services:
       - "127.0.0.1:8080:8080"     # Spark master UI
       - "127.0.0.1:7077:7077"     # Spark master RPC
       - "127.0.0.1:4040:4040"     # UI of a driver (spark-shell / spark-submit) started in this container
+    environment:
+      <<: *recsys-env
     volumes:
       - ./config/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./config/model.yml:/opt/recsys/config/model.yml:ro
       - ./spark/jobs:/opt/spark-apps
       - ./data:/local-data:ro
     healthcheck:
@@ -248,12 +265,14 @@ services:
       spark-master:
         condition: service_healthy
     environment:
+      <<: *recsys-env
       SPARK_WORKER_CORES: "4"
       SPARK_WORKER_MEMORY: 4g
     ports:
       - "127.0.0.1:8082:8081"     # worker UI (8081 is taken by Flink on the host)
     volumes:
       - ./config/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./config/model.yml:/opt/recsys/config/model.yml:ro
       - ./spark/jobs:/opt/spark-apps
       - ./data:/local-data:ro
 

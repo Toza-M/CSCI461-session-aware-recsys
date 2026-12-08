@@ -1,0 +1,6 @@
+# Development tools for contract checks and tests. Install in a virtualenv, never globally:
+#   python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   (Windows: .venv\Scripts\pip)
+jsonschema==4.26.0       # scripts/validate_contract.py
+PyYAML==6.0.4            # scripts/validate_contract.py (reads docker-compose.yml)
+confluent-kafka==2.16.2  # validate_contract.py --kafka-topic, replayer, replayer/tests/e2e_check.py
+pytest                   # replayer/tests
