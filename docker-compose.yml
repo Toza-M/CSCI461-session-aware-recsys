@@ -145,6 +145,22 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic shop-events
         echo "kafka-init done"
 
+  # ---------------------------------------------------------------- Replayer (CSV -> Kafka)
+  replayer:                       # not started by `docker compose up` (profile "replay")
+    build: ./replayer
+    image: recsys/replayer:dev
+    profiles: ["replay"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully   # topic shop-events exists
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092   # internal listener; --bootstrap overrides it
+    volumes:
+      - ./data:/data:ro             # e.g. --input /data/sample/tiny.csv
+    # usage: docker compose run --rm replayer --input /data/sample/tiny.csv --mode rate --rate 100
+
   # ---------------------------------------------------------------- Redis
   redis:
     image: redis:7.4-alpine
