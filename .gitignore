@@ -223,8 +223,13 @@ __marimo__/
 .streamlit/secrets.toml
 
 # ---- Project: never commit datasets ----
-data/
+# data/** (not data/) so the exceptions below can re-include single files
+data/**
 *.csv
 *.csv.gz
 *.parquet
 *.zip
+# ...except the tiny unit-test sample (about 250 KB) and the folder placeholder
+!data/sample/
+!data/sample/.gitkeep
+!data/sample/tiny.csv
