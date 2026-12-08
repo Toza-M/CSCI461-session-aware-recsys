@@ -43,7 +43,9 @@ def main(src: str, dst: str) -> int:
     bad_ts = df.filter("event_time IS NULL").count()
     print(f"CSV rows: {n_csv}, rows with unparsed event_time: {bad_ts}")
     if n_csv == 0 or bad_ts:
-        failures.append("csv-read")
+        print("FAIL: spark csv-read (no rows; note Spark skips files named _* or .*)")
+        spark.stop()
+        return 1
 
     df.write.mode("overwrite").partitionBy("event_type").parquet(dst)
     back = spark.read.parquet(dst)
