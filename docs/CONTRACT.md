@@ -1,6 +1,6 @@
 # CONTRACT: formats the team hands to each other
 
-**Contract version 0.1 (2026-12-08). Status: draft.** This file is the single source of truth.
+**Contract version 0.2 (2026-12-21). Status: draft.** This file is the single source of truth.
 If code and this file disagree, this file wins until a PR changes it (see section 9).
 Machine-readable schemas are in [`contracts/`](../contracts/), and shared tunable values are in
 [`config/model.yml`](../config/model.yml). Check everything with
@@ -89,11 +89,11 @@ names are snake_case and never start with `_` or `.` (Spark skips those as hidde
 |---|---|---|---|---|---|---|
 | `/recsys/raw/2019-Oct.csv`, `/recsys/raw/2019-Nov.csv` | CSV with header | – | The 9 REES46 columns as text | Member 1 (upload) | Maya | in use |
 | `/recsys/raw/sample/sample_oct.csv` | CSV with header | – | Same as above (1% of October sessions) | Member 1 | everyone (development) | in use |
-| `/recsys/bronze/events` | Parquet | `event_date` | `event_time` timestamp, `event_type` string, `product_id` bigint, `category_id` bigint, `category_code` string (null), `brand` string (null), `price` double, `user_id` bigint, `user_session` string, `source_file` string, `event_date` date | Maya | Maya | **PROPOSED, owner to confirm** |
-| `/recsys/silver/events_clean` | Parquet | `event_date` | Same columns as bronze minus `source_file`. Rows without `user_session` and exact duplicates are removed. | Maya | Member 2, Maya (SQL) | **PROPOSED, owner to confirm** |
-| `/recsys/gold/user_item_interactions` | Parquet | – | `user_id` bigint, `product_id` bigint, `weight` double (sum of `event_weights` from `config/model.yml` over the training window) | Maya | Member 2 (ALS) | **PROPOSED, owner to confirm** |
-| `/recsys/gold/popularity` | Parquet | – | `product_id` bigint, `score` double (sum of event weights), `rank` int (1 = most popular) | Maya | Member 2 (loader to `popular`) | **PROPOSED, owner to confirm** |
-| `/recsys/gold/co_view` | Parquet | – | `product_id` bigint, `other_product_id` bigint, `score` double (number of sessions that viewed both), `rank` int (1..50 per `product_id`) | Maya | Member 2 (loader to `cand:item:*`) | **PROPOSED, owner to confirm** |
+| `/recsys/bronze/events` | Parquet | `event_date` | `event_time` timestamp, `event_type` string, `product_id` bigint, `category_id` bigint, `category_code` string (null), `brand` string (null), `price` double, `user_id` bigint, `user_session` string, `source_file` string, `event_date` date | Maya | Maya | **confirmed by Maya, implemented** (`spark/jobs/bronze_events.py`) |
+| `/recsys/silver/events_clean` | Parquet | `event_date` | Same columns as bronze minus `source_file`. Rows without `user_session` and exact duplicates are removed. | Maya | Member 2, Maya (SQL) | **confirmed by Maya, implemented** (`spark/jobs/silver_events.py`, rules in [data-layer.md](data-layer.md)) |
+| `/recsys/gold/user_item_interactions` | Parquet | – | `user_id` bigint, `product_id` bigint, `weight` double (sum of `event_weights` from `config/model.yml` over the training window) | Maya | Member 2 (ALS) | **confirmed by Maya, implemented** (`spark/jobs/gold_tables.py`) |
+| `/recsys/gold/popularity` | Parquet | – | `product_id` bigint, `score` double (sum of event weights), `rank` int (1 = most popular) | Maya | Member 2 (loader to `popular`) | **confirmed by Maya, implemented** |
+| `/recsys/gold/co_view` | Parquet | – | `product_id` bigint, `other_product_id` bigint, `score` double (number of sessions that viewed both), `rank` int (1..50 per `product_id`) | Maya | Member 2 (loader to `cand:item:*`) | **confirmed by Maya, implemented** (view events only; sessions with more than 50 distinct products skipped) |
 | `/recsys/models/als/<model_version>/` | Spark `ALSModel.save()` plus `metadata.json` | – | `metadata.json`: `model_version`, `trained_at` (epoch ms), `train_from`, `train_to` (dates), `rank`, `reg_param`, `alpha`, `max_iter`, and the evaluation metrics | Member 2 | Member 2 (loader), Member 4 (report) | **PROPOSED, owner to confirm** |
 
 `<model_version>` follows section 9, for example `/recsys/models/als/als_20261208_1430/`.
@@ -313,7 +313,7 @@ No secrets anywhere. The stack is local development only.
 | Q2 | **Redis memory.** Redis runs with `--maxmemory 1gb --maxmemory-policy allkeys-lru`. October has about 3 M users, so `cand:user:*` × 100 for every user needs many GB, and LRU would **silently evict** keys, including `popular` and live `rec:session:*`. Options: load `cand:user:*` only for users of the test period, lower `als_top_n`, or raise `maxmemory` (compose, Member 1). | Member 2 (with Member 1) |
 | Q3 | How is `session_similarity` computed: ALS item-factor cosine with the session's items, or co-view? Is per-list max-scaling (section 5) right? | Member 2, Member 3 |
 | Q4 | Train and test split. Proposal: train on 2019-10-01 to 2019-11-23 and test (replay) on 2019-11-24 to 2019-11-30, which is the window of `sample_nov_replay.csv`. Confirm, and record it in the model `metadata.json`. | Member 2, Member 4 |
-| Q5 | Bronze/silver partitioning (`event_date`) and the cleaning rules for silver (rows with `price = 0`? which duplicates?). | Maya |
+| Q5 | ~~Bronze/silver partitioning and silver cleaning rules.~~ **Answered (0.2):** both partitioned by `event_date`. Silver drops rows with a missing time, type, product, user or session, an unknown `event_type`, or a missing or negative price; keeps `price = 0`; removes exact duplicates. Full rules: [data-layer.md](data-layer.md). Flink must apply the same rules (Member 3). | Maya |
 | Q6 | What does Flink write before any ALS model is loaded (no `model_version`)? Proposal: write nothing, so the API falls back to `popular`. | Member 3 |
 | Q7 | How long does Flink keep `event_id`s for de-duplication? Proposal: as long as the session state (30 min idle). | Member 3 |
 | Q8 | How the paper reports delay (p50, p95, p99, max) and over which replay (rate and speedup). | Member 4 |
@@ -331,3 +331,4 @@ python scripts/validate_contract.py --kafka-topic <test-topic>             # + e
 | Version | Date | Change |
 |---|---|---|
 | 0.1 | 2026-12-08 | First draft (Task 6): Kafka event as implemented, PROPOSED HDFS tables, weights, Redis keys, API |
+| 0.2 | 2026-12-21 | Maya: bronze, silver and gold tables confirmed and implemented; Q5 answered (silver cleaning rules). No breaking change. |
