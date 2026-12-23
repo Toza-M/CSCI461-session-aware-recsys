@@ -1,0 +1,266 @@
+"""Flink streaming job: live session recommendations (owner: Member 3).
+
+Kafka shop-events -> parse and validate -> event time -> key by session -> session state,
+de-duplication and scoring -> Redis rec:session:{session_id}
+
+    Kafka ─► ParseAndValidate ─► watermarks ─► key_by(user_session) ─► SessionRecommender ─► RedisSnapshotWriter
+                  │ malformed (side output)                                (state, timer,        (SET ... EX 1800)
+                  ▼                                                          Redis reads)
+               log line
+
+All the logic lives in recsys_logic.py (plain Python, unit-tested). This file only connects
+it to Flink. Settings: config/model.yml and environment variables (docs/stream-guide.md).
+
+Submit (from the project folder):
+  docker compose exec flink-jobmanager flink run -d -py /opt/flink/jobs/stream_job.py
+"""
+import json
+import logging
+import os
+import time
+
+import redis
+from pyflink.common import Duration, Types, WatermarkStrategy
+from pyflink.common.restart_strategy import RestartStrategies
+from pyflink.common.serialization import SimpleStringSchema
+from pyflink.common.watermark_strategy import TimestampAssigner
+from pyflink.datastream import CheckpointingMode, OutputTag, StreamExecutionEnvironment
+from pyflink.datastream.checkpoint_config import ExternalizedCheckpointCleanup
+from pyflink.datastream.connectors.kafka import (KafkaOffsetResetStrategy, KafkaOffsetsInitializer,
+                                                 KafkaSource)
+from pyflink.datastream.functions import KeyedProcessFunction, ProcessFunction, RuntimeContext
+from pyflink.datastream.state import ValueStateDescriptor
+
+import recsys_logic as rl
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+log = logging.getLogger("stream_job")
+
+# Malformed messages leave the main stream through this side output (they never crash the job).
+MALFORMED = OutputTag("malformed", Types.STRING())
+
+
+# ---------------------------------------------------------------------------- Redis helper
+
+class RedisClient:
+    """One Redis connection per Flink task, with a few retries before giving up.
+
+    If Redis stays down, the exception fails the task, and Flink's restart strategy restarts
+    the job from the last checkpoint."""
+
+    def __init__(self, s: rl.Settings):
+        self.s = s
+        self.conn = redis.Redis(host=s.redis_host, port=s.redis_port, decode_responses=True,
+                                socket_timeout=5, socket_connect_timeout=5)
+
+    def run(self, action):
+        """Call action(connection), retrying on connection errors."""
+        for attempt in range(1, self.s.redis_retries + 1):
+            try:
+                return action(self.conn)
+            except (redis.ConnectionError, redis.TimeoutError) as exc:
+                if attempt == self.s.redis_retries:
+                    raise
+                log.warning("Redis error (%s), retry %d/%d", exc, attempt, self.s.redis_retries)
+                time.sleep(self.s.redis_retry_delay_ms / 1000.0)
+
+    def close(self):
+        self.conn.close()
+
+
+# ---------------------------------------------------------------------------- operators
+
+class ParseAndValidate(ProcessFunction):
+    """Kafka string -> event dict. Bad messages go to the MALFORMED side output and are counted."""
+
+    def open(self, runtime_context: RuntimeContext):
+        self.malformed = runtime_context.get_metrics_group().counter("malformed_events")
+
+    def process_element(self, value, ctx):
+        event, reason = rl.parse_event(value)
+        if event is None:
+            self.malformed.inc()
+            yield MALFORMED, "%s: %s" % (reason, str(value)[:300])
+        else:
+            yield event
+
+
+class EventTimeFromEventTs(TimestampAssigner):
+    """Event time = event_ts (epoch ms, CONTRACT.md section 2), not the Kafka send time."""
+
+    def extract_timestamp(self, value, record_timestamp) -> int:
+        return value["event_ts"]
+
+
+class SessionRecommender(KeyedProcessFunction):
+    """Runs once per event of a session (the key is user_session).
+
+    1. Late event of a session that is already closed -> drop and count it.
+    2. Duplicate event_id -> drop and count it (the snapshot stays the same).
+    3. Otherwise update the session state, move the session-end timer, read the candidates
+       from Redis, score them and emit the snapshot (written to Redis by the next operator).
+    """
+
+    def __init__(self, s: rl.Settings):
+        self.s = s
+
+    def open(self, runtime_context: RuntimeContext):
+        self.state = runtime_context.get_state(
+            ValueStateDescriptor("session", Types.PICKLED_BYTE_ARRAY()))
+        metrics = runtime_context.get_metrics_group()
+        self.accepted = metrics.counter("accepted_events")
+        self.duplicates = metrics.counter("duplicate_events")
+        self.late = metrics.counter("late_events_dropped")
+        self.no_model = metrics.counter("skipped_no_model_version")
+        self.sessions_closed = metrics.counter("sessions_closed")
+        self.redis = RedisClient(self.s)
+
+    def close(self):
+        self.redis.close()
+
+    def process_element(self, event, ctx):
+        state = self.state.value()
+        watermark = ctx.timer_service().current_watermark()
+
+        # 1. The session was closed by its timer, and this event is older than the gap:
+        #    it belongs to a finished session (for example the same file replayed again).
+        if state is None and event["event_ts"] < watermark - self.s.session_gap_ms:
+            self.late.inc()
+            return
+        if state is None:
+            state = rl.SessionState(user_id=event["user_id"])
+
+        # 2. De-duplication on event_id.
+        if not rl.add_event(state, event, self.s):
+            self.duplicates.inc()
+            return
+        self.accepted.inc()
+
+        # 3a. Session-end timer: 30 min (event time) after the newest event. Move it forward.
+        new_timer = state.last_event_ts + self.s.session_gap_ms
+        if new_timer != state.timer_ts:
+            if state.timer_ts:
+                ctx.timer_service().delete_event_time_timer(state.timer_ts)
+            ctx.timer_service().register_event_time_timer(new_timer)
+            state.timer_ts = new_timer
+        self.state.update(state)
+
+        # 3b. Read all candidates in one Redis round trip (a pipeline).
+        seeds = rl.recent_items(state, self.s)
+
+        def read(conn):
+            p = conn.pipeline(transaction=False)
+            p.get(self.s.model_version_key)
+            p.zrevrange("cand:user:%d" % state.user_id, 0, -1, withscores=True)
+            for product_id, _ in seeds:
+                p.zrevrange("cand:item:%d" % product_id, 0, -1, withscores=True)
+            p.zrevrange("popular", 0, -1, withscores=True)
+            return p.execute()
+
+        results = self.redis.run(read)
+        model_version, als_raw, item_raws, popular_raw = results[0], results[1], results[2:-1], results[-1]
+
+        # Q6: without a loaded model there is no model_version, so write nothing (the API falls back).
+        if not model_version:
+            self.no_model.inc()
+            return
+
+        seed_lists = [(w, rl.zset_to_dict(raw)) for (_, w), raw in zip(seeds, item_raws)]
+        items = rl.recommend(state, rl.zset_to_dict(als_raw), seed_lists, rl.zset_to_dict(popular_raw), self.s)
+        yield rl.build_snapshot(event["user_session"], items, model_version, state, written_at=0)
+
+    def on_timer(self, timestamp, ctx):
+        """The watermark passed the session end: forget the session (state never grows forever)."""
+        state = self.state.value()
+        if state is not None and timestamp >= state.last_event_ts + self.s.session_gap_ms:
+            self.state.clear()
+            self.sessions_closed.inc()
+        return []                       # PyFlink needs an iterable; a closed session emits nothing
+
+
+class RedisSnapshotWriter(ProcessFunction):
+    """SET rec:session:{id} <json> EX ttl. A full snapshot with one SET, so writing it twice
+    gives the same value (only written_at changes). Emits nothing."""
+
+    def __init__(self, s: rl.Settings):
+        self.s = s
+
+    def open(self, runtime_context: RuntimeContext):
+        self.redis = RedisClient(self.s)
+        self.written = runtime_context.get_metrics_group().counter("snapshots_written")
+
+    def close(self):
+        self.redis.close()
+
+    def process_element(self, snapshot, ctx):
+        snapshot["written_at"] = int(time.time() * 1000)        # wall clock just before the SET
+        value = json.dumps(snapshot, separators=(",", ":"))
+        key = rl.snapshot_key(snapshot["session_id"])
+        self.redis.run(lambda conn: conn.set(key, value, ex=self.s.ttl_seconds))
+        self.written.inc()
+        return iter(())                                          # nothing goes downstream
+
+
+# ---------------------------------------------------------------------------- wiring
+
+def starting_offsets(s: rl.Settings):
+    if s.kafka_start == "earliest":
+        return KafkaOffsetsInitializer.earliest()
+    if s.kafka_start == "latest":
+        return KafkaOffsetsInitializer.latest()
+    # default: continue where this consumer group stopped; a new group starts at the beginning
+    return KafkaOffsetsInitializer.committed_offsets(KafkaOffsetResetStrategy.EARLIEST)
+
+
+def build(env: StreamExecutionEnvironment, s: rl.Settings):
+    source = (KafkaSource.builder()
+              .set_bootstrap_servers(s.kafka_bootstrap)
+              .set_topics(s.kafka_topic)
+              .set_group_id(s.kafka_group_id)
+              .set_starting_offsets(starting_offsets(s))
+              .set_value_only_deserializer(SimpleStringSchema())
+              .build())
+    raw = env.from_source(source, WatermarkStrategy.no_watermarks(), "kafka-" + s.kafka_topic)
+
+    events = raw.process(ParseAndValidate(), output_type=Types.PICKLED_BYTE_ARRAY()).name("parse-and-validate")
+    events.get_side_output(MALFORMED).map(lambda m: "MALFORMED " + m, output_type=Types.STRING()) \
+          .name("malformed-log").print()
+
+    # Order matters in PyFlink: with_idleness() returns a new strategy that DROPS a Python
+    # timestamp assigner set before it (then Flink silently uses the Kafka send time instead
+    # of event_ts). So the timestamp assigner must be the LAST call.
+    watermarks = (WatermarkStrategy
+                  .for_bounded_out_of_orderness(Duration.of_millis(s.watermark_delay_ms))
+                  .with_idleness(Duration.of_millis(s.watermark_idle_ms))
+                  .with_timestamp_assigner(EventTimeFromEventTs()))
+    timed = events.assign_timestamps_and_watermarks(watermarks)
+
+    snapshots = (timed
+                 .key_by(lambda e: e["user_session"], key_type=Types.STRING())
+                 .process(SessionRecommender(s), output_type=Types.PICKLED_BYTE_ARRAY())
+                 .name("session-recommender"))
+    snapshots.process(RedisSnapshotWriter(s), output_type=Types.STRING()).name("redis-snapshot-writer")
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    s = rl.load_settings()
+    log.info("settings: %s", s)
+
+    env = StreamExecutionEnvironment.get_execution_environment()
+    env.set_parallelism(s.parallelism)
+    env.add_python_file(os.path.join(HERE, "recsys_logic.py"))      # ship the logic to the TaskManagers
+
+    env.enable_checkpointing(s.checkpoint_interval_ms, CheckpointingMode.EXACTLY_ONCE)
+    checkpoints = env.get_checkpoint_config()
+    checkpoints.set_checkpoint_storage_dir(s.checkpoint_dir)
+    # keep the last checkpoint when the job is cancelled, so it can be restarted from it (flink run -s)
+    checkpoints.enable_externalized_checkpoints(ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION)
+    env.set_restart_strategy(RestartStrategies.fixed_delay_restart(s.restart_attempts, s.restart_delay_ms))
+
+    build(env, s)
+    env.execute("session-recommender")
+
+
+if __name__ == "__main__":
+    main()
