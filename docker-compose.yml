@@ -204,6 +204,7 @@ services:
     volumes:
       - ./flink/jobs:/opt/flink/jobs
       - ./config/model.yml:/opt/recsys/config/model.yml:ro
+      - flink-checkpoints:/opt/flink/checkpoints   # Flink checkpoints (survive a TaskManager restart)
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:8081/overview > /dev/null"]
       interval: 10s
@@ -228,6 +229,7 @@ services:
     volumes:
       - ./flink/jobs:/opt/flink/jobs
       - ./config/model.yml:/opt/recsys/config/model.yml:ro
+      - flink-checkpoints:/opt/flink/checkpoints   # Flink checkpoints (survive a TaskManager restart)
 
   # ---------------------------------------------------------------- Spark (standalone)
   spark-master:
@@ -314,3 +316,4 @@ volumes:
   datanode-data:
   kafka-data:
   redis-data:
+  flink-checkpoints:
