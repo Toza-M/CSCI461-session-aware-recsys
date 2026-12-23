@@ -12,4 +12,6 @@ RUN pip3 install --no-cache-dir apache-flink==1.20.0 redis==5.2.1
 RUN curl -fsSL -o /opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar \
     https://repo1.maven.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.3.0-1.20/flink-sql-connector-kafka-3.3.0-1.20.jar
 
-RUN mkdir -p /opt/flink/jobs && chown -R flink:flink /opt/flink/jobs
+# /opt/flink/checkpoints is the mount point of the flink-checkpoints volume; owned by flink so the job can write
+RUN mkdir -p /opt/flink/jobs /opt/flink/checkpoints \
+ && chown -R flink:flink /opt/flink/jobs /opt/flink/checkpoints
