@@ -17,6 +17,9 @@ MODE="${1:-sample}"
 HDFS=hdfs://namenode:8020
 SUBMIT=(docker compose exec -T spark-master /opt/spark/bin/spark-submit)
 
+# Right after "docker compose up" the NameNode is read-only (safe mode) for up to a minute.
+docker compose exec -T namenode hdfs dfsadmin -safemode wait
+
 case "$MODE" in
   tiny)
     docker compose exec -T namenode hdfs dfs -mkdir -p /recsys/raw/sample
@@ -39,9 +42,9 @@ echo "== 1/5 bronze";  "${SUBMIT[@]}" /opt/spark-apps/bronze_events.py --input "
 echo "== 2/5 silver";  "${SUBMIT[@]}" /opt/spark-apps/silver_events.py
 echo "== 3/5 gold";    "${SUBMIT[@]}" /opt/spark-apps/gold_tables.py
 echo "== 4/5 data quality report -> docs/data-quality-report.md"
-"${SUBMIT[@]}" /opt/spark-apps/data_quality_report.py > docs/data-quality-report.md
+"${SUBMIT[@]}" /opt/spark-apps/data_quality_report.py | sed "/^\[report /d" > docs/data-quality-report.md
 echo "== 5/5 SQL analysis -> docs/sql-analysis.md"
-"${SUBMIT[@]}" /opt/spark-apps/sql_analysis.py > docs/sql-analysis.md
+"${SUBMIT[@]}" /opt/spark-apps/sql_analysis.py | sed "/^\[analysis\]/d" > docs/sql-analysis.md
 
 docker compose exec -T namenode hdfs dfs -du -h /recsys/bronze /recsys/silver /recsys/gold
 echo "Done ($MODE). Reports: docs/data-quality-report.md, docs/sql-analysis.md"
