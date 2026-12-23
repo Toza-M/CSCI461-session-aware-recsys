@@ -53,6 +53,7 @@ To send events into Kafka: `docker compose run --rm replayer --input /data/sampl
 - **[CONTRACT](docs/CONTRACT.md): the shared formats between team members (start here).**
 - [Data guide](docs/data-guide.md): the REES46 dataset, column meanings, the shared sample (download, generate, validate, load into HDFS).
 - [HDFS guide](docs/hdfs-guide.md): folder layout, uploading data, reading and writing from Spark, troubleshooting.
+- [Data layer guide](docs/data-layer.md): bronze, silver and gold Spark jobs, cleaning rules, data quality report (`bash scripts/run_data_layer.sh sample`).
 - [Kafka guide](docs/kafka-guide.md): the event contract (topic, key, JSON schema), bootstrap addresses, producing and consuming, retention.
 - [Replayer](replayer/README.md): sends CSV events to Kafka as live traffic (rate, fast and realtime modes, resume after a crash).
 
