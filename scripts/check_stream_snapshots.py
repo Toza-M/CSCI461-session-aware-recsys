@@ -5,7 +5,8 @@ Checks (exit 1 if any fails):
   2. every snapshot validates against contracts/session_recommendation.schema.json
   3. no item purchased in a session is recommended back to that session
 Optional:
-  --dump FILE     save the snapshots (without written_at, which is a wall clock) to compare later
+  --dump FILE     save the snapshots to compare later, without written_at and last_sent_at
+                  (both are wall-clock times of one particular replay, so they always differ)
   --compare FILE  fail if the current snapshots differ from a saved dump
 
 Usage (from the project folder, Redis running; pip install redis jsonschema):
@@ -24,6 +25,7 @@ import redis
 from jsonschema import Draft202012Validator
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+WALL_CLOCK_FIELDS = ("written_at", "last_sent_at")
 
 
 def read_input(path, max_rows=None):
@@ -70,7 +72,7 @@ def main():
         again = {i["product_id"] for i in snap["items"]} & sessions[session]
         if again:
             bought_back.append("%s: %s" % (session, sorted(again)))
-        snapshots[session] = {k: v for k, v in snap.items() if k != "written_at"}
+        snapshots[session] = {k: v for k, v in snap.items() if k not in WALL_CLOCK_FIELDS}
 
     total = sum(1 for _ in r.scan_iter("rec:session:*", count=1000))
     print("input sessions: %d | snapshots found: %d | rec:session:* keys in Redis: %d"
@@ -85,7 +87,7 @@ def main():
     if args.dump:
         with open(args.dump, "w", encoding="utf-8") as f:
             json.dump(snapshots, f, sort_keys=True, indent=0)
-        print("saved %d snapshots (without written_at) to %s" % (len(snapshots), args.dump))
+        print("saved %d snapshots (without written_at, last_sent_at) to %s" % (len(snapshots), args.dump))
     if args.compare:
         with open(args.compare, encoding="utf-8") as f:
             before = json.load(f)

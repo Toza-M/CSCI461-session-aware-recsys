@@ -1,12 +1,11 @@
 """Flink streaming job: live session recommendations (owner: Member 3).
 
-Kafka shop-events -> parse and validate -> event time -> key by session -> session state,
-de-duplication and scoring -> Redis rec:session:{session_id}
+Kafka shop-events (event time + watermarks per partition) -> parse and validate -> key by
+session -> session state, de-duplication and scoring -> Redis rec:session:{session_id}
 
-    Kafka ─► ParseAndValidate ─► watermarks ─► key_by(user_session) ─► SessionRecommender ─► RedisSnapshotWriter
-                  │ malformed (side output)                                (state, timer,        (SET ... EX 1800)
-                  ▼                                                          Redis reads)
-               log line
+    Kafka SQL table ─► ParseAndValidate ─► key_by(user_session) ─► SessionRecommender ─► RedisSnapshotWriter
+    (event_ts, watermark)   │ malformed                               (state, timer,  │      (SET ... EX 1800)
+                            ▼ (side output, log)                       Redis reads)   ▼ late events (log)
 
 All the logic lives in recsys_logic.py (plain Python, unit-tested). This file only connects
 it to Flink. Settings: config/model.yml and environment variables (docs/stream-guide.md).
@@ -20,16 +19,13 @@ import os
 import time
 
 import redis
-from pyflink.common import Duration, Types, WatermarkStrategy
+from pyflink.common import Configuration, Types
 from pyflink.common.restart_strategy import RestartStrategies
-from pyflink.common.serialization import SimpleStringSchema
-from pyflink.common.watermark_strategy import TimestampAssigner
 from pyflink.datastream import CheckpointingMode, OutputTag, StreamExecutionEnvironment
 from pyflink.datastream.checkpoint_config import ExternalizedCheckpointCleanup
-from pyflink.datastream.connectors.kafka import (KafkaOffsetResetStrategy, KafkaOffsetsInitializer,
-                                                 KafkaSource)
 from pyflink.datastream.functions import KeyedProcessFunction, ProcessFunction, RuntimeContext
 from pyflink.datastream.state import ValueStateDescriptor
+from pyflink.table import StreamTableEnvironment
 
 import recsys_logic as rl
 
@@ -38,6 +34,8 @@ log = logging.getLogger("stream_job")
 
 # Malformed messages leave the main stream through this side output (they never crash the job).
 MALFORMED = OutputTag("malformed", Types.STRING())
+# Late events of already-closed sessions are logged through this side output (and counted).
+LATE = OutputTag("late", Types.STRING())
 
 
 # ---------------------------------------------------------------------------- Redis helper
@@ -85,13 +83,6 @@ class ParseAndValidate(ProcessFunction):
             yield event
 
 
-class EventTimeFromEventTs(TimestampAssigner):
-    """Event time = event_ts (epoch ms, CONTRACT.md section 2), not the Kafka send time."""
-
-    def extract_timestamp(self, value, record_timestamp) -> int:
-        return value["event_ts"]
-
-
 class SessionRecommender(KeyedProcessFunction):
     """Runs once per event of a session (the key is user_session).
 
@@ -126,6 +117,8 @@ class SessionRecommender(KeyedProcessFunction):
         #    it belongs to a finished session (for example the same file replayed again).
         if state is None and event["event_ts"] < watermark - self.s.session_gap_ms:
             self.late.inc()
+            yield LATE, "late by %d ms behind the watermark: %s session %s" % (
+                watermark - event["event_ts"], event["event_id"], event["user_session"])
             return
         if state is None:
             state = rl.SessionState(user_id=event["user_id"])
@@ -203,42 +196,57 @@ class RedisSnapshotWriter(ProcessFunction):
 
 # ---------------------------------------------------------------------------- wiring
 
-def starting_offsets(s: rl.Settings):
-    if s.kafka_start == "earliest":
-        return KafkaOffsetsInitializer.earliest()
-    if s.kafka_start == "latest":
-        return KafkaOffsetsInitializer.latest()
-    # default: continue where this consumer group stopped; a new group starts at the beginning
-    return KafkaOffsetsInitializer.committed_offsets(KafkaOffsetResetStrategy.EARLIEST)
+STARTUP_MODE = {
+    "committed": "group-offsets",     # continue where this consumer group stopped (new group: earliest)
+    "earliest": "earliest-offset",
+    "latest": "latest-offset",
+}
+
+# The Kafka source is a Flink SQL table so that event time and watermarks are computed INSIDE
+# the Kafka source, once per partition. (A watermark added after the source is computed per
+# reader task; under load one partition can then run hours of event time ahead of another, and
+# new sessions on the slow partition look "late".) Each message is kept as one raw string,
+# `msg`; only event_ts is read from it here. Full parsing and validation happen in Python.
+KAFKA_TABLE_SQL = """
+CREATE TABLE kafka_events (
+  msg STRING,
+  event_time AS TO_TIMESTAMP_LTZ(COALESCE(TRY_CAST(JSON_VALUE(msg, '$.event_ts') AS BIGINT), 0), 3),
+  WATERMARK FOR event_time AS event_time - INTERVAL '{delay_s:.3f}' SECOND
+) WITH (
+  'connector' = 'kafka',
+  'topic' = '{topic}',
+  'properties.bootstrap.servers' = '{bootstrap}',
+  'properties.group.id' = '{group}',
+  'properties.auto.offset.reset' = 'earliest',
+  'scan.startup.mode' = '{startup}',
+  'format' = 'raw'
+)
+"""
 
 
 def build(env: StreamExecutionEnvironment, s: rl.Settings):
-    source = (KafkaSource.builder()
-              .set_bootstrap_servers(s.kafka_bootstrap)
-              .set_topics(s.kafka_topic)
-              .set_group_id(s.kafka_group_id)
-              .set_starting_offsets(starting_offsets(s))
-              .set_value_only_deserializer(SimpleStringSchema())
-              .build())
-    raw = env.from_source(source, WatermarkStrategy.no_watermarks(), "kafka-" + s.kafka_topic)
+    t_env = StreamTableEnvironment.create(env)
+    # a partition with no data for this long does not hold the watermark back
+    t_env.get_config().set("table.exec.source.idle-timeout", "%d ms" % s.watermark_idle_ms)
+    t_env.execute_sql(KAFKA_TABLE_SQL.format(
+        delay_s=s.watermark_delay_ms / 1000.0, topic=s.kafka_topic, bootstrap=s.kafka_bootstrap,
+        group=s.kafka_group_id, startup=STARTUP_MODE[s.kafka_start]))
+
+    # Table -> DataStream. Each record keeps event_time as its timestamp, and the watermarks
+    # from the source come along. A malformed message gets event_time 1970 and is rejected below.
+    raw = (t_env.to_data_stream(t_env.from_path("kafka_events"))
+           .map(lambda row: row[0], output_type=Types.STRING()).name("kafka-message"))
 
     events = raw.process(ParseAndValidate(), output_type=Types.PICKLED_BYTE_ARRAY()).name("parse-and-validate")
     events.get_side_output(MALFORMED).map(lambda m: "MALFORMED " + m, output_type=Types.STRING()) \
           .name("malformed-log").print()
 
-    # Order matters in PyFlink: with_idleness() returns a new strategy that DROPS a Python
-    # timestamp assigner set before it (then Flink silently uses the Kafka send time instead
-    # of event_ts). So the timestamp assigner must be the LAST call.
-    watermarks = (WatermarkStrategy
-                  .for_bounded_out_of_orderness(Duration.of_millis(s.watermark_delay_ms))
-                  .with_idleness(Duration.of_millis(s.watermark_idle_ms))
-                  .with_timestamp_assigner(EventTimeFromEventTs()))
-    timed = events.assign_timestamps_and_watermarks(watermarks)
-
-    snapshots = (timed
+    snapshots = (events
                  .key_by(lambda e: e["user_session"], key_type=Types.STRING())
                  .process(SessionRecommender(s), output_type=Types.PICKLED_BYTE_ARRAY())
                  .name("session-recommender"))
+    snapshots.get_side_output(LATE).map(lambda m: "LATE " + m, output_type=Types.STRING()) \
+             .name("late-log").print()
     snapshots.process(RedisSnapshotWriter(s), output_type=Types.STRING()).name("redis-snapshot-writer")
 
 
@@ -247,7 +255,12 @@ def main():
     s = rl.load_settings()
     log.info("settings: %s", s)
 
-    env = StreamExecutionEnvironment.get_execution_environment()
+    # PyFlink sends records to the Python worker in "bundles" and waits until a bundle is full
+    # or this many ms have passed. Smaller bundles = lower delay, a little more overhead.
+    config = Configuration()
+    config.set_integer("python.fn-execution.bundle.size", s.python_bundle_size)
+    config.set_integer("python.fn-execution.bundle.time", s.python_bundle_time_ms)
+    env = StreamExecutionEnvironment.get_execution_environment(config)
     env.set_parallelism(s.parallelism)
     env.add_python_file(os.path.join(HERE, "recsys_logic.py"))      # ship the logic to the TaskManagers
 

@@ -54,6 +54,10 @@ class Settings:
     restart_delay_ms: int = 10000
     redis_retries: int = 3
     redis_retry_delay_ms: int = 500
+    # PyFlink buffering. Flink's own defaults (100000 records / 1000 ms) gave about 7 s of delay
+    # at 100 events/s; 500 records / 50 ms gave about 0.4 s (docs/stream-guide.md).
+    python_bundle_size: int = 500
+    python_bundle_time_ms: int = 50
 
 
 def read_yaml(path: str) -> dict:
@@ -112,6 +116,8 @@ def load_settings(model_config: Optional[str] = None, env: Optional[dict] = None
         restart_delay_ms=get("RESTART_DELAY_MS", d.restart_delay_ms, int),
         redis_retries=get("REDIS_RETRIES", d.redis_retries, int),
         redis_retry_delay_ms=get("REDIS_RETRY_DELAY_MS", d.redis_retry_delay_ms, int),
+        python_bundle_size=get("PYTHON_BUNDLE_SIZE", d.python_bundle_size, int),
+        python_bundle_time_ms=get("PYTHON_BUNDLE_TIME_MS", d.python_bundle_time_ms, int),
     )
 
 
