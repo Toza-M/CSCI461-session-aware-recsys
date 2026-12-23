@@ -91,6 +91,52 @@ def test_recent_items_weight_by_event_type_and_recency():
     assert items == [(100, 3.0), (200, 1.0 * 0.8)]              # newest first, cart weight 3
 
 
+# ------------------------------------------------------------------ which session does an event belong to?
+GAP = 30 * 60 * 1000
+MIN = 60 * 1000
+
+
+def test_session_decision_rules():
+    st = rl.new_session(event("f:1", 1, ts=100 * MIN))
+    rl.add_event(st, event("f:1", 1, ts=100 * MIN), SETTINGS)
+    rl.add_event(st, event("f:2", 2, ts=110 * MIN), SETTINGS)
+    wm = 111 * MIN
+    assert rl.session_decision(None, 200 * MIN, wm, GAP) == "new"          # first event of a session
+    assert rl.session_decision(None, 50 * MIN, wm, GAP) == "late"          # closed long ago
+    assert rl.session_decision(st, 115 * MIN, wm, GAP) == "same"           # 5 min after the last event
+    assert rl.session_decision(st, 141 * MIN, wm, GAP) == "new"            # 31 min pause -> new session
+    assert rl.session_decision(st, 99 * MIN, wm, GAP) == "late"            # before this session started
+
+
+def run_events(events, timer_fires_at=None):
+    """Tiny stand-in for the Flink operator: returns the final session history.
+    timer_fires_at = index after which the cleanup timer clears the state (simulates the race)."""
+    state, wm = None, 0
+    for i, ev in enumerate(events):
+        decision = rl.session_decision(state, ev["event_ts"], wm, GAP)
+        if decision == "late":
+            continue
+        if decision == "new":
+            state = rl.new_session(ev)
+        rl.add_event(state, ev, SETTINGS)
+        wm = max(wm, ev["event_ts"] - 5000)
+        if timer_fires_at == i:
+            state, wm = None, state.last_event_ts + GAP                       # timer fired, state cleared
+    return state.history
+
+
+def test_result_does_not_depend_on_when_the_timer_fires():
+    e1, e2 = event("f:1", 1, ts=100 * MIN), event("f:2", 2, ts=101 * MIN)
+    e3, e4 = event("f:3", 3, ts=140 * MIN), event("f:4", 4, ts=141 * MIN)     # after a 39 min pause
+    once = [e1, e2, e3, e4]
+    with_duplicates = [e1, e1, e2, e3, e2, e4, e3]                         # a 2nd replayer, a bit behind
+    expected = [(3, "view"), (4, "view")]                                  # only the new session
+    assert run_events(once) == expected                                    # timer has not fired
+    assert run_events(once, timer_fires_at=1) == expected                  # timer fired before e3
+    assert run_events(with_duplicates) == expected
+    assert run_events(with_duplicates, timer_fires_at=2) == expected
+
+
 # ------------------------------------------------------------------ scoring
 def test_scale_to_one():
     assert rl.scale_to_one({1: 2.0, 2: 4.0}) == {1: 0.5, 2: 1.0}

@@ -161,6 +161,7 @@ def parse_event(raw: str) -> Tuple[Optional[dict], str]:
 class SessionState:
     """Everything Flink remembers about one session (one key). Kept small on purpose."""
     user_id: int
+    started_ts: int = 0                                  # event_ts of the session's first event
     seen_ids: List[str] = field(default_factory=list)   # recent event_ids, oldest first (dedup)
     history: List[Tuple[int, str]] = field(default_factory=list)  # (product_id, event_type), oldest first
     purchased: List[int] = field(default_factory=list)  # products bought in this session
@@ -168,6 +169,29 @@ class SessionState:
     last_sent_at: int = 0
     last_event_ts: int = 0
     timer_ts: int = 0                                    # the session-end timer currently set
+
+
+def session_decision(state: Optional[SessionState], event_ts: int, watermark: int, gap_ms: int) -> str:
+    """Decide what an event means for its session, using EVENT TIME only.
+
+    "late" -> drop it: it belongs to a session that is already over
+              (no state and older than watermark - gap, or older than the current session's start)
+    "new"  -> start a fresh session state (no state yet, or more than `gap_ms` after the last event)
+    "same" -> add it to the current session
+
+    The answer depends only on event times, never on whether the cleanup timer has fired yet,
+    so the same input always gives the same snapshots (needed for replays and restarts)."""
+    if state is None:
+        return "late" if event_ts < watermark - gap_ms else "new"
+    if event_ts < state.started_ts:
+        return "late"
+    if event_ts > state.last_event_ts + gap_ms:
+        return "new"
+    return "same"
+
+
+def new_session(ev: dict) -> SessionState:
+    return SessionState(user_id=ev["user_id"], started_ts=ev["event_ts"])
 
 
 def add_event(state: SessionState, ev: dict, s: Settings) -> bool:

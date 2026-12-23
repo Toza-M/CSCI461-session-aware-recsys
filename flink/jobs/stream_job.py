@@ -86,7 +86,9 @@ class ParseAndValidate(ProcessFunction):
 class SessionRecommender(KeyedProcessFunction):
     """Runs once per event of a session (the key is user_session).
 
-    1. Late event of a session that is already closed -> drop and count it.
+    1. Event of a session that is already over -> drop and count it ("late").
+       More than 30 min after the session's last event -> start a new session state.
+       (rl.session_decision decides from event times only, so results are repeatable.)
     2. Duplicate event_id -> drop and count it (the snapshot stays the same).
     3. Otherwise update the session state, move the session-end timer, read the candidates
        from Redis, score them and emit the snapshot (written to Redis by the next operator).
@@ -113,15 +115,18 @@ class SessionRecommender(KeyedProcessFunction):
         state = self.state.value()
         watermark = ctx.timer_service().current_watermark()
 
-        # 1. The session was closed by its timer, and this event is older than the gap:
-        #    it belongs to a finished session (for example the same file replayed again).
-        if state is None and event["event_ts"] < watermark - self.s.session_gap_ms:
+        # 1. Which session does this event belong to? (for example, the same file replayed again
+        #    gives "late"; a user who comes back after a 40-minute pause gives "new")
+        decision = rl.session_decision(state, event["event_ts"], watermark, self.s.session_gap_ms)
+        if decision == "late":
             self.late.inc()
-            yield LATE, "late by %d ms behind the watermark: %s session %s" % (
+            yield LATE, "late (watermark - event_ts = %d ms): %s session %s" % (
                 watermark - event["event_ts"], event["event_id"], event["user_session"])
             return
-        if state is None:
-            state = rl.SessionState(user_id=event["user_id"])
+        if decision == "new":
+            if state is not None and state.timer_ts:
+                ctx.timer_service().delete_event_time_timer(state.timer_ts)   # old session's timer
+            state = rl.new_session(event)
 
         # 2. De-duplication on event_id.
         if not rl.add_event(state, event, self.s):
