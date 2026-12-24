@@ -89,3 +89,35 @@ recommended products / products in the training window.
 | hybrid_last_item_only | 0.1728 | 0.0962 |
 | hybrid_co_view_only_last_item | 0.1949 | 0.1086 |
 | co_view_last (baseline) | 0.1873 | 0.1016 |
+
+## System tests (conditions: `results/test_conditions.md`)
+
+### Delay and throughput (30,000 events per run, Flink parallelism 2, median of 3 runs)
+
+| rate (events/s) | achieved send | processed (events/s) | catch-up (s) | delay p50 | p95 | p99 | max (ms) | runs behind |
+|---|---|---|---|---|---|---|---|---|
+| 100 | 100 | 99.9 | 0.22 | 217 | 290 | 324 | 442 | 0 of 3 |
+| 500 | 500 | 497.6 | 0.29 | 391 | 642 | 799 | 959 | 0 of 3 |
+| 1000 | 1000 | 831.6 | 6.07 | 4,224 | 6,825 | 7,479 | 8,042 | 3 of 3 |
+| 2000 | 2000 | 894.3 | 18.54 | 11,018 | 17,955 | 18,847 | 19,397 | 3 of 3 |
+| fast | 43,437 | 1,032.1 | 28.37 | 14,337 | 26,442 | 28,352 | 28,368 | 3 of 3 |
+
+**Saturation on this laptop: between 500 and 1000 events/s** (largest processing rate measured
+about 830-1,030 events/s). Above it a queue builds up inside Flink, so delay grows with the rate.
+The Kafka consumer lag is not a reliable signal for this (serving-questions Q3); the catch-up time
+is.
+
+### API latency (one uvicorn worker, load generator on the same laptop, 30 s per cell, 0 errors)
+
+| case | clients | requests/s | p50 (ms) | p95 | p99 | max |
+|---|---|---|---|---|---|---|
+| found | 1 | 807.8 | 1.15 | 1.69 | 2.29 | 7.65 |
+| popular | 1 | 711.9 | 1.30 | 1.95 | 2.56 | 105.04 |
+| found | 10 | 1,215.9 | 7.80 | 12.88 | 17.06 | 37.63 |
+| popular | 10 | 1,055.8 | 9.04 | 14.87 | 18.91 | 31.53 |
+| found | 50 | 1,213.4 | 39.55 | 57.23 | 67.77 | 145.04 |
+| popular | 50 | 1,107.6 | 43.59 | 62.57 | 73.54 | 117.49 |
+
+The single API process tops out at about 1,100-1,200 requests/s; more clients only add queueing
+time. The popular fallback is slightly slower than a found session (a sorted-set read instead of
+one string GET).
