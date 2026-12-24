@@ -269,7 +269,8 @@ services:
     environment:
       <<: *recsys-env
       SPARK_WORKER_CORES: "4"
-      SPARK_WORKER_MEMORY: 4g
+      SPARK_WORKER_MEMORY: 3500m        # memory the worker offers to executors (heap); see spark-defaults.conf
+    mem_limit: 4g                       # hard container limit: 3.5 GB for Spark + room for the worker JVM and OS
     ports:
       - "127.0.0.1:8082:8081"     # worker UI (8081 is taken by Flink on the host)
     volumes:
