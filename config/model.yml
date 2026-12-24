@@ -23,9 +23,59 @@ candidates:
   als_top_n: 100            # members per cand:user:{user_id}
   co_view_top_n: 50         # members per cand:item:{product_id}
   popular_top_n: 100        # members of popular
+  user_min_items: 2         # cand:user:* only for users with at least this many distinct items in the
+                            # final training data (one-time visitors get popular/co-view; Redis memory, Q2)
 
 session:
   recommendations_top_k: 10 # items in rec:session:{session_id}
   ttl_seconds: 1800         # TTL of rec:session:{session_id} (30 minutes)
 
 model_version_format: "als_%Y%m%d_%H%M"   # e.g. als_20261208_1430 (UTC time the model was trained)
+
+# ---------------------------------------------------------------- batch model (Member 2, spark/jobs/batch/)
+# HDFS paths are relative to $HDFS_URI (hdfs://namenode:8020). Changing a path here is the only
+# change needed to switch inputs; the code has no paths of its own.
+batch:
+  events_path: /recsys/silver/events_clean      # clean events WITH event_time (needed for the time split)
+  co_view_path: /recsys/gold/co_view            # Maya: source of cand:item:*
+  popularity_path: /recsys/gold/popularity      # Maya: source of popular
+  work_path: /recsys/tmp/member2                # prepared splits (overwritten on every run, not a model)
+  models_path: /recsys/models/als               # one folder per model_version (CONTRACT.md section 3)
+  redis_batch_size: 2000                        # Redis commands per pipeline in the loader
+
+# Time-based split (never random). The test period is the period the replayer streams later, so the
+# model never sees it. All dates inclusive.
+split:
+  active: sample            # sample = only the 1% October sample is in HDFS; full = October + November
+  sample:                   # October only: last 3 days test, the 3 days before validation
+    train_from: "2019-10-01"
+    train_to: "2019-10-25"
+    validation_from: "2019-10-26"
+    validation_to: "2019-10-28"
+    test_from: "2019-10-29"
+    test_to: "2019-10-31"
+  full:                     # train + validation = the training window of CONTRACT.md Q4 (Oct 1 - Nov 23)
+    train_from: "2019-10-01"
+    train_to: "2019-11-15"
+    validation_from: "2019-11-16"
+    validation_to: "2019-11-23"
+    test_from: "2019-11-24"
+    test_to: "2019-11-30"
+
+# Spark MLlib ALS, implicit feedback. Rating per (user, item) = sum of event_weights, then rating_scale.
+als:
+  rating_scale: log1p       # none | log1p (log(1 + sum)): 200 views of one item do not dominate
+  nonnegative: true
+  seed: 42
+  grid:                     # every combination is trained on train and scored on validation
+    rank: [16, 32, 64]
+    reg_param: [0.01, 0.1]
+    alpha: [10, 40]
+    max_iter: [10]
+  final_fit_on: train_validation   # train | train_validation: data for the final model (test stays unseen)
+
+evaluation:
+  k: 10                     # HitRate@k, NDCG@k
+  exclude_train_items: false  # true = only items NEW to the user count (recommendations and relevant items);
+                              # false = re-visited items count too (the live system re-shows them)
+  candidate_pool: 50        # items asked from ALS before excluding train items (when exclude_train_items)
