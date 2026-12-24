@@ -310,6 +310,8 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:8501:8501"
+    volumes:
+      - ./evaluation/results:/app/results:ro   # evaluation CSV/PNG files for the Results tab (Member 4)
 
 volumes:
   namenode-data:
