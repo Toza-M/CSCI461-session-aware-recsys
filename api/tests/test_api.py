@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "api"))
-from app.main import app, get_redis  # noqa: E402
+from app.main import app, describe, get_products, get_redis, load_product_meta  # noqa: E402
 
 with open(os.path.join(ROOT, "contracts", "api_response.schema.json"), encoding="utf-8") as f:
     VALIDATOR = jsonschema.Draft202012Validator(json.load(f))
@@ -28,6 +28,11 @@ SNAPSHOT = {
     "last_sent_at": 1796698637068,
     "written_at": 1796698637312,
 }
+PRODUCTS = {
+    100: {"name": "Samsung · smartphone · $345", "brand": "samsung", "category": "electronics.smartphone", "price": 345.0},
+    1000: {"name": "Notebook · $512", "brand": None, "category": "computers.notebook", "price": 512.0},
+}
+FALLBACK = {"brand": None, "category": None, "price": None}
 
 
 @pytest.fixture
@@ -38,6 +43,7 @@ def fake():
     r.zadd("popular", {str(1000 + i): float(500 - i) for i in range(100)})
     r.set("model:version", "als_20261224_2105")
     app.dependency_overrides[get_redis] = lambda: r
+    app.dependency_overrides[get_products] = lambda: PRODUCTS
     yield server
     app.dependency_overrides.clear()
 
@@ -64,6 +70,8 @@ def test_found_session(client):
     assert body["last_event_id"] == "tiny:56"
     assert body["written_at"] == 1796698637312
     assert body["delay_ms"] == 244          # written_at - last_sent_at
+    assert body["items"][0] == {"product_id": 100, "score": 1.0, **PRODUCTS[100]}
+    assert body["items"][1] == {"product_id": 101, "score": 0.9, "name": "Product 101", **FALLBACK}
 
 
 def test_k_above_snapshot_size_returns_at_most_ten(client):
@@ -77,7 +85,8 @@ def test_missing_session_falls_back_to_popular(client):
     body = valid(resp.json())
     assert body["source"] == "popular"
     assert body["k"] == 10 and len(body["items"]) == 10
-    assert body["items"][0] == {"product_id": 1000, "score": 500.0}      # integer id, best first
+    assert body["items"][0] == {"product_id": 1000, "score": 500.0, **PRODUCTS[1000]}   # integer id, best first
+    assert body["items"][1] == {"product_id": 1001, "score": 499.0, "name": "Product 1001", **FALLBACK}
     assert body["model_version"] is None and body["delay_ms"] is None
 
 
@@ -116,3 +125,30 @@ def test_corrupt_snapshot_is_clean_500(client):
     resp = client.get("/recommendations/broken")
     assert resp.status_code == 500
     assert resp.json() == {"detail": "internal error"}      # no stack trace in the response
+
+
+def test_missing_metadata_file_gives_fallback_labels(client, tmp_path):
+    products = load_product_meta(str(tmp_path / "does_not_exist.csv"))
+    assert products == {}
+    app.dependency_overrides[get_products] = lambda: products
+    body = valid(client.get("/recommendations/" + SESSION, params={"k": 2}).json())
+    assert body["items"][0] == {"product_id": 100, "score": 1.0, "name": "Product 100", **FALLBACK}
+    body = valid(client.get("/recommendations/00000000-0000-0000-0000-000000000000", params={"k": 1}).json())
+    assert body["items"][0]["name"] == "Product 1000"
+
+
+def test_metadata_csv_is_parsed(tmp_path):
+    path = tmp_path / "product_meta.csv"
+    path.write_text(
+        "product_id,brand,category_code,price,label\n"
+        "1004767,samsung,electronics.smartphone,254.82,Samsung · smartphone · $254.82\n"
+        "5,,,,Product 5\n"
+        "bad,row,,,x\n",
+        encoding="utf-8",
+    )
+    products = load_product_meta(str(path))
+    assert products[1004767] == {"name": "Samsung · smartphone · $254.82", "brand": "samsung",
+                                 "category": "electronics.smartphone", "price": 254.82}
+    assert products[5] == {"name": "Product 5", **FALLBACK}
+    assert len(products) == 2                                   # the bad row is skipped
+    assert describe(7, 0.5, products) == {"product_id": 7, "score": 0.5, "name": "Product 7", **FALLBACK}

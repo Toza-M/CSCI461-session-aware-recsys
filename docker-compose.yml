@@ -269,7 +269,8 @@ services:
     environment:
       <<: *recsys-env
       SPARK_WORKER_CORES: "4"
-      SPARK_WORKER_MEMORY: 4g
+      SPARK_WORKER_MEMORY: 3500m        # memory the worker offers to executors (heap); see spark-defaults.conf
+    mem_limit: 4g                       # hard container limit: 3.5 GB for Spark + room for the worker JVM and OS
     ports:
       - "127.0.0.1:8082:8081"     # worker UI (8081 is taken by Flink on the host)
     volumes:
@@ -286,6 +287,10 @@ services:
     environment:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      PRODUCT_META_PATH: /app/product_meta/product_meta.csv   # labels for the items (contract 0.3)
+    volumes:
+      # git-ignored export of gold/product_meta (scripts/export_product_meta.sh); missing file -> "Product <id>"
+      - ./data/product_meta:/app/product_meta:ro
     depends_on:
       redis:
         condition: service_healthy

@@ -3,9 +3,9 @@
   "source": "popular",
   "k": 3,
   "items": [
-    {"product_id": 1004767, "score": 31857.0},
-    {"product_id": 1004856, "score": 28944.0},
-    {"product_id": 1005115, "score": 26203.0}
+    {"product_id": 1004767, "score": 31857.0, "name": "Samsung · smartphone · $254.82", "brand": "samsung", "category": "electronics.smartphone", "price": 254.82},
+    {"product_id": 1004856, "score": 28944.0, "name": "Samsung · smartphone · $130.76", "brand": "samsung", "category": "electronics.smartphone", "price": 130.76},
+    {"product_id": 1005115, "score": 26203.0, "name": "Apple · smartphone · $975.57", "brand": "apple", "category": "electronics.smartphone", "price": 975.57}
   ],
   "model_version": null,
   "last_event_id": null,

@@ -1,0 +1,15 @@
+evaluation,method,target,hitrate@10,ndcg@10,coverage,evaluated,sample,model,test_users_with_train_history
+batch_test_per_user,als,all_items,0.1520,0.0819,0.0141,421 users,session_1pct_oct,als_20261224_2105,5.3%
+batch_test_per_user,popularity,all_items,0.1140,0.0449,0.0002,421 users,session_1pct_oct,als_20261224_2105,5.3%
+batch_test_per_user,co_view,all_items,0.1069,0.0393,0.0363,421 users,session_1pct_oct,als_20261224_2105,5.3%
+batch_test_per_user,als,new_items_only,0.0613,0.0234,0.0147,375 users,session_1pct_oct,als_20261224_2105,5.3%
+batch_test_per_user,popularity,new_items_only,0.1040,0.0406,0.0002,375 users,session_1pct_oct,als_20261224_2105,5.3%
+batch_test_per_user,co_view,new_items_only,0.1200,0.0480,0.0344,375 users,session_1pct_oct,als_20261224_2105,5.3%
+next_item_sessions,popularity,all,0.0491,0.0259,0.0002,27517 steps / 5052 sessions,session_1pct_oct,als_20261224_2105,5.3%
+next_item_sessions,als,all,0.0011,0.0006,0.0120,27517 steps / 5052 sessions,session_1pct_oct,als_20261224_2105,5.3%
+next_item_sessions,co_view_last,all,0.1315,0.0732,0.3518,27517 steps / 5052 sessions,session_1pct_oct,als_20261224_2105,5.3%
+next_item_sessions,hybrid,all,0.0996,0.0553,0.3008,27517 steps / 5052 sessions,session_1pct_oct,als_20261224_2105,5.3%
+next_item_sessions,popularity,new,0.0293,0.0144,0.0002,15348 steps / 5052 sessions,session_1pct_oct,als_20261224_2105,5.3%
+next_item_sessions,als,new,0.0008,0.0005,0.0111,15348 steps / 5052 sessions,session_1pct_oct,als_20261224_2105,5.3%
+next_item_sessions,co_view_last,new,0.1873,0.1016,0.3227,15348 steps / 5052 sessions,session_1pct_oct,als_20261224_2105,5.3%
+next_item_sessions,hybrid,new,0.1777,0.0986,0.2767,15348 steps / 5052 sessions,session_1pct_oct,als_20261224_2105,5.3%

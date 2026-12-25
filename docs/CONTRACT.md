@@ -1,6 +1,12 @@
 # CONTRACT: formats the team hands to each other
 
-**Contract version 0.2 (2026-12-21). Status: draft.** This file is the single source of truth.
+**Contract version 0.3 (2026-12-25). Status: draft.** This file is the single source of truth.
+
+> **Change in 0.3 (additive, nothing removed):** every API item now also carries `name`, `brand`,
+> `category` and `price` next to `product_id` and `score` (section 6), and there is a new gold
+> table `/recsys/gold/product_meta` (section 3). REES46 has **no product name column**, so `name`
+> is a label built from brand, category and price, e.g. `"Samsung · smartphone · $345"`. Clients
+> that read only `product_id` and `score` keep working.
 If code and this file disagree, this file wins until a PR changes it (see section 9).
 Machine-readable schemas are in [`contracts/`](../contracts/), and shared tunable values are in
 [`config/model.yml`](../config/model.yml). Check everything with
@@ -94,6 +100,7 @@ names are snake_case and never start with `_` or `.` (Spark skips those as hidde
 | `/recsys/gold/user_item_interactions` | Parquet | – | `user_id` bigint, `product_id` bigint, `weight` double (sum of `event_weights` from `config/model.yml` over the training window) | Maya | Member 2 (ALS) | **confirmed by Maya, implemented** (`spark/jobs/gold_tables.py`) |
 | `/recsys/gold/popularity` | Parquet | – | `product_id` bigint, `score` double (sum of event weights), `rank` int (1 = most popular) | Maya | Member 2 (loader to `popular`) | **confirmed by Maya, implemented** |
 | `/recsys/gold/co_view` | Parquet | – | `product_id` bigint, `other_product_id` bigint, `score` double (number of sessions that viewed both), `rank` int (1..50 per `product_id`) | Maya | Member 2 (loader to `cand:item:*`) | **confirmed by Maya, implemented** (view events only; sessions with more than 50 distinct products skipped) |
+| `/recsys/gold/product_meta` | Parquet | – | `product_id` bigint, `brand` string (null), `category_code` string (null), `price` double (null; latest seen price), `label` string. Built from all days in `silver/events_clean` (latest price = price of the most recent event): describing a product is not a training signal, so this is no leakage; the model inputs keep their training window. Label rule in section 6. Exported to `data/product_meta/product_meta.csv` (git-ignored) for the API. | Maya (job written by Member 4, `spark/jobs/product_meta.py`) | Member 4 (API) | **PROPOSED (0.3), Maya to confirm** |
 | `/recsys/models/als/<model_version>/` | Spark `ALSModel.save()` plus `metadata.json` | – | `metadata.json`: `model_version`, `trained_at` (epoch ms), `train_from`, `train_to` (dates), `rank`, `reg_param`, `alpha`, `max_iter`, and the evaluation metrics | Member 2 | Member 2 (loader), Member 4 (report) | **PROPOSED, owner to confirm** |
 
 `<model_version>` follows section 9, for example `/recsys/models/als/als_20261208_1430/`.
@@ -205,14 +212,31 @@ invalid `k` returns `422` (FastAPI validation). Schema:
 
 The response is `200` in both cases. `product_id` is an **integer**.
 
+**Item fields (0.3).** Each item is `{product_id, score, name, brand, category, price}`.
+`product_id` and `score` are unchanged. The other four come from `product_meta.csv`, which the API
+reads once at startup (env `PRODUCT_META_PATH`, default `/app/product_meta/product_meta.csv`,
+mounted read-only):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Label: `Brand · last part of category_code · $latest price`, e.g. `Samsung · smartphone · $345`. No brand → category and price only. No brand and no category → `Product <id>`. Not a real product name: REES46 has none, and we do not invent one. |
+| `brand` | string or null | REES46 `brand` as recorded (lower case) |
+| `category` | string or null | REES46 `category_code`, e.g. `electronics.smartphone` |
+| `price` | number or null | Latest price seen for the product |
+
+If the file is missing or a product is not in it, the item gets `"name": "Product <id>"` and
+`null` for the other three. The API still answers `200`.
+
 Session found:
 
 ```json
 {
   "session_id": "e4186a81-a39a-4bea-9ab6-ca5476dd4cc6",
   "source": "session",
-  "k": 10,
-  "items": [{"product_id": 12800524, "score": 0.912}, {"product_id": 12800519, "score": 0.874}],
+  "items": [
+    {"product_id": 12800524, "score": 0.912, "name": "Samsung · smartphone · $345", "brand": "samsung", "category": "electronics.smartphone", "price": 345.0},
+    {"product_id": 12800006, "score": 0.874, "name": "Product 12800006", "brand": null, "category": null, "price": null}
+  ],
   "model_version": "als_20261208_1430",
   "last_event_id": "tiny:56",
   "written_at": 1796698637312,
@@ -226,8 +250,10 @@ Session not found (fallback):
 {
   "session_id": "00000000-0000-0000-0000-000000000000",
   "source": "popular",
-  "k": 3,
-  "items": [{"product_id": 1004767, "score": 31857.0}, {"product_id": 1004856, "score": 28944.0}, {"product_id": 1005115, "score": 26203.0}],
+  "k": 1,
+  "items": [
+    {"product_id": 1004767, "score": 31857.0, "name": "Samsung · smartphone · $254.82", "brand": "samsung", "category": "electronics.smartphone", "price": 254.82}
+  ],
   "model_version": null,
   "last_event_id": null,
   "written_at": null,
@@ -275,6 +301,7 @@ below, so the code also works outside Docker.
 | `HDFS_URI` | `hdfs://namenode:8020` | flink-*, spark-* | Spark jobs (Maya, Member 2) |
 | `MODEL_CONFIG` | `/opt/recsys/config/model.yml` | flink-*, spark-* | Spark jobs (Member 2, Maya), Flink (Member 3) |
 | `API_URL` | `http://api:8000` | dashboard | dashboard (Member 4) |
+| `PRODUCT_META_PATH` | `/app/product_meta/product_meta.csv` (mounted read-only from `./data/product_meta`) | api | API (Member 4), contract 0.3 |
 
 The spark-* and flink-* values come from one YAML anchor (`x-recsys-env`) in `docker-compose.yml`.
 
@@ -332,3 +359,4 @@ python scripts/validate_contract.py --kafka-topic <test-topic>             # + e
 |---|---|---|
 | 0.1 | 2026-12-08 | First draft (Task 6): Kafka event as implemented, PROPOSED HDFS tables, weights, Redis keys, API |
 | 0.2 | 2026-12-21 | Maya: bronze, silver and gold tables confirmed and implemented; Q5 answered (silver cleaning rules). No breaking change. |
+| 0.3 | 2026-12-25 | Member 4: API items gain `name`, `brand`, `category`, `price` (label from brand/category/price; REES46 has no name column); new PROPOSED gold table `product_meta`; env `PRODUCT_META_PATH`. Additive: no field removed or renamed. |
