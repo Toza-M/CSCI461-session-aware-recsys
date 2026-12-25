@@ -1,15 +1,21 @@
-"""Make a session-based sample of a REES46 CSV (.csv or .csv.gz). Standard library only.
+"""Make a user-based (default) or session-based sample of a REES46 CSV (.csv or .csv.gz). Standard library only.
 
 Usage:
   python scripts/make_sample.py --input data/raw/2019-Oct.csv --output data/sample/sample_oct.csv
   python scripts/make_sample.py --input data/raw/2019-Nov.csv --output data/sample/sample_nov_replay.csv \
       --start 2019-11-24 --end 2019-12-01
   python scripts/make_sample.py --input data/raw/2019-Oct.csv --output data/sample/tiny.csv --max-rows 2000
+  python scripts/make_sample.py --by session ...       # the old session-based sampling
 
 How it works:
-  * Whole sessions are sampled, never single rows. A session is kept when
-    md5("<seed>:<user_session>") falls under --fraction, so every event of a kept session is
-    kept, and the same seed and fraction always give the same sample on any machine.
+  * --by user (default): whole USERS are sampled. A user is kept when md5("<seed>:<user_id>")
+    falls under --fraction, and then EVERY event of that user is kept. A session belongs to one
+    user, so whole sessions are kept too, and the same users are kept in every file (October and
+    November) when the same seed and fraction are used: the model sees the history of the users
+    that the replay later sends.
+  * --by session: whole sessions are kept when md5("<seed>:<user_session>") falls under
+    --fraction (the earlier behaviour; a user's other sessions are kept or dropped independently).
+  * The same seed and fraction always give the same sample on any machine.
   * The input is streamed line by line (low memory). Lines are copied unchanged, keeping the
     header, column order and empty values. The output keeps the input order, so it stays
     sorted by event_time (REES46 files are sorted; if an unsorted input is detected, the
@@ -41,18 +47,19 @@ def open_text(path: str, mode: str):
     return open(path, mode, encoding="utf-8", newline="")
 
 
-def session_score(session: str, seed: int) -> float:
-    """Stable value in [0, 1) per session: the same on every machine and every run."""
-    digest = hashlib.md5(f"{seed}:{session}".encode()).digest()
+def session_score(key: str, seed: int) -> float:
+    """Stable value in [0, 1) per key (a user_id or a user_session): the same on every machine and run."""
+    digest = hashlib.md5(f"{seed}:{key}".encode()).digest()
     return int.from_bytes(digest[:8], "big") / HASH_SPACE
 
 
 def split_fields(line: str):
-    """Return (event_time, user_session) from a raw CSV line."""
+    """Return (event_time, user_id, user_session) from a raw CSV line."""
     if '"' in line:                                    # rare: quoted field, use the real parser
         row = next(csv.reader([line]))
-        return row[0], row[-1]
-    return line[:line.index(",")], line.rstrip("\r\n").rsplit(",", 1)[-1]
+        return row[0], row[-2], row[-1]
+    user, session = line.rstrip("\r\n").rsplit(",", 2)[-2:]
+    return line[:line.index(",")], user, session
 
 
 def in_window(ts: str, start, end) -> bool:
@@ -74,14 +81,16 @@ def count_rows(path: str, start, end) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Session-based sample of a REES46 CSV.",
+    ap = argparse.ArgumentParser(description="User-based (default) or session-based sample of a REES46 CSV.",
                                  epilog="See the docstring at the top of this file for details.")
     ap.add_argument("--input", required=True, help=".csv or .csv.gz")
     ap.add_argument("--output", required=True, help=".csv or .csv.gz")
     group = ap.add_mutually_exclusive_group()
-    group.add_argument("--fraction", type=float, default=None, help="share of sessions to keep (default 0.01)")
+    group.add_argument("--fraction", type=float, default=None, help="share of users/sessions to keep (default 0.01)")
     group.add_argument("--max-rows", type=int, default=None, help="target row count (approximate)")
     ap.add_argument("--seed", type=int, default=461, help="hash seed (default 461)")
+    ap.add_argument("--by", choices=["user", "session"], default="user",
+                    help="sample whole users (default) or whole sessions")
     ap.add_argument("--start", help="inclusive, e.g. 2019-11-24")
     ap.add_argument("--end", help="exclusive, e.g. 2019-12-01")
     args = ap.parse_args()
@@ -103,7 +112,7 @@ def main() -> int:
         ap.error("--fraction must be in (0, 1]")
 
     read = in_range = written = empty_session = out_of_order = 0
-    kept_sessions = set()
+    kept_sessions, kept_users = set(), set()
     unsorted_rows = []                                  # only used if the input is not sorted
     prev_ts = ""
 
@@ -119,7 +128,7 @@ def main() -> int:
             if read % 5_000_000 == 0:
                 print(f"  {read:,} rows read, {written:,} written ({time.time() - t0:.0f}s)",
                       file=sys.stderr)
-            ts, session = split_fields(line)
+            ts, user, session = split_fields(line)
             ts = ts[:19]
             if ts < prev_ts:
                 out_of_order += 1
@@ -133,8 +142,9 @@ def main() -> int:
             if not session:
                 empty_session += 1
                 continue
-            if session_score(session, args.seed) < fraction:
+            if session_score(user if args.by == "user" else session, args.seed) < fraction:
                 kept_sessions.add(session)
+                kept_users.add(user)
                 out = line.rstrip("\r\n") + "\n"
                 if out_of_order:
                     unsorted_rows.append(out)
@@ -156,11 +166,13 @@ def main() -> int:
 
     print(f"input            {args.input}\n"
           f"output           {args.output}\n"
+          f"sampled by       {args.by}\n"
           f"seed / fraction  {args.seed} / {fraction:.8f}\n"
           f"window           [{args.start or 'begin'}, {args.end or 'end'})\n"
           f"rows read        {read:,}\n"
           f"rows in window   {in_range:,}\n"
           f"empty session    {empty_session:,} (skipped)\n"
+          f"users kept       {len(kept_users):,}\n"
           f"sessions kept    {len(kept_sessions):,}\n"
           f"rows written     {written:,}\n"
           f"input sorted     {'yes' if not out_of_order else 'NO (output was sorted)'}\n"

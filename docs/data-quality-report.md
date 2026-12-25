@@ -1,19 +1,19 @@
 # Data quality report
 
-Generated 2026-12-23 09:20 UTC by `spark/jobs/data_quality_report.py`. Bronze: `hdfs://namenode:8020/recsys/bronze/events`. Silver: `hdfs://namenode:8020/recsys/silver/events_clean`.
+Generated 2026-12-25 00:16 UTC by `spark/jobs/data_quality_report.py`. Bronze: `hdfs://namenode:8020/recsys/bronze/events`. Silver: `hdfs://namenode:8020/recsys/silver/events_clean`.
 
 ## 1. Row counts
 
 | Layer | Rows |
 |---|---|
-| bronze | 419570 |
-| silver | 419285 |
-| removed by cleaning | 285 (0.068%) |
-| of which exact duplicates | 285 |
+| bronze | 4263934 |
+| silver | 4260714 |
+| removed by cleaning | 3220 (0.076%) |
+| of which exact duplicates | 3220 |
 
 | source_file | n_rows | first_event | last_event |
 |---|---|---|---|
-| sample_oct.csv | 419570 | 2019-10-01 00:03:03 | 2019-10-31 23:59:34 |
+| train.csv | 4263934 | 2019-10-01 00:00:16 | 2019-10-31 23:59:59 |
 
 ## 2. Missing values in bronze
 
@@ -25,8 +25,8 @@ Generated 2026-12-23 09:20 UTC by `spark/jobs/data_quality_report.py`. Bronze: `
 | event_type | 0 | 0.000 |
 | product_id | 0 | 0.000 |
 | category_id | 0 | 0.000 |
-| category_code | 132797 | 31.651 |
-| brand | 60233 | 14.356 |
+| category_code | 1350391 | 31.670 |
+| brand | 609705 | 14.299 |
 | price | 0 | 0.000 |
 | user_id | 0 | 0.000 |
 | user_session | 0 | 0.000 |
@@ -49,7 +49,7 @@ A row can break several rules, so these can add up to more than the rows removed
 
 | min_price | median_price | avg_price | max_price | n_price_zero |
 |---|---|---|---|---|
-| 0 | 165.17 | 291.17 | 2574.07 | 663 |
+| 0 | 164.1 | 289.94 | 2574.07 | 6551 |
 
 Price 0 is kept in silver (see the cleaning rules in `silver_events.py`).
 
@@ -57,32 +57,32 @@ Price 0 is kept in silver (see the cleaning rules in `silver_events.py`).
 
 | event_type | n_events | pct |
 |---|---|---|
-| view | 403230 | 96.171 |
-| cart | 8837 | 2.108 |
-| purchase | 7218 | 1.722 |
+| view | 4094847 | 96.107 |
+| cart | 90785 | 2.131 |
+| purchase | 75082 | 1.762 |
 
 ## 6. Coverage
 
 | first_date | last_date | n_days | approx_users | approx_sessions | approx_products | approx_categories | approx_brands |
 |---|---|---|---|---|---|---|---|
-| 2019-10-01 | 2019-10-31 | 32 | 85754 | 95959 | 53960 | 596 | 2292 |
+| 2019-10-01 | 2019-10-31 | 32 | 299910 | 893962 | 118992 | 608 | 3290 |
 
 `approx_*` columns use Spark's APPROX_COUNT_DISTINCT (HyperLogLog, about 5% error at most, usually much less), because exact distinct counts on 110M rows are very slow here. The exact session count is in section 7.
 
 | period | n_events | approx_sessions |
 |---|---|---|
-| training (2019-10-01 .. 2019-11-23) | 419285 | 95959 |
+| training (2019-10-01 .. 2019-11-23) | 4260714 | 893962 |
 
 ## 7. Sessions
 
 | n_sessions | median_events | p95_events | max_events | median_minutes | n_single_event_sessions | n_sessions_with_several_users |
 |---|---|---|---|---|---|---|
-| 91608 | 2 | 16 | 276 | 1.1 | 32464 | 4 |
+| 926907 | 2 | 16 | 564 | 1.1 | 327871 | 2 |
 
 ## 8. Gold tables
 
 | Table | Rows | Path |
 |---|---|---|
-| user_item_interactions | 273258 | `hdfs://namenode:8020/recsys/gold/user_item_interactions` |
-| popularity | 50925 | `hdfs://namenode:8020/recsys/gold/popularity` |
-| co_view | 1009210 | `hdfs://namenode:8020/recsys/gold/co_view` |
+| user_item_interactions | 2135819 | `hdfs://namenode:8020/recsys/gold/user_item_interactions` |
+| popularity | 112163 | `hdfs://namenode:8020/recsys/gold/popularity` |
+| co_view | 3488158 | `hdfs://namenode:8020/recsys/gold/co_view` |

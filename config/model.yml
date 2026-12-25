@@ -79,3 +79,12 @@ evaluation:
   exclude_train_items: false  # true = only items NEW to the user count (recommendations and relevant items);
                               # false = re-visited items count too (the live system re-shows them)
   candidate_pool: 50        # items asked from ALS before excluding train items (when exclude_train_items)
+
+# ---------------------------------------------------------------- sample data (data layer, evaluation, replay)
+# The ONE setting that picks the sample. Everything else follows from the name:
+#   laptop files  data/sample/<sample>_oct.csv (train month) and data/sample/<sample>_nov_replay.csv (Nov 24-30)
+#   HDFS folder   /recsys/raw/sample_<sample>/  (train.csv + replay.csv, uploaded by run_data_layer.sh sample)
+# Samples are made with scripts/make_sample.py (by user, same seed and fraction for both months).
+# The old 1 % session sample stays in /recsys/raw/sample/ and data/sample/sample_oct.csv.
+data:
+  sample: user_10

@@ -28,7 +28,7 @@ Leakage guards (asserted; the script stops if one fails)
   - every evaluated event lies inside the test period, every session starts inside it
 
 Usage (from the project folder; Redis and HDFS running; pip install redis PyYAML matplotlib):
-  python evaluation/model_comparison.py                      # all test sessions
+  python evaluation/model_comparison.py                      # all test sessions of data.sample (model.yml)
   python evaluation/model_comparison.py --max-sessions 500   # quick run
   python evaluation/model_comparison.py --ablation           # investigation: which part of the hybrid helps
 """
@@ -227,7 +227,8 @@ def evaluate(sessions, cands, s, k, ablation=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--input", default=os.path.join(ROOT, "data", "sample", "sample_oct.csv"))
+    ap.add_argument("--input", default=None,
+                    help="October sample CSV; default data/sample/<data.sample>_oct.csv from config/model.yml")
     ap.add_argument("--model-config", default=os.path.join(ROOT, "config", "model.yml"))
     ap.add_argument("--max-sessions", type=int, default=0, help="0 = all test sessions")
     ap.add_argument("--ablation", action="store_true",
@@ -240,6 +241,9 @@ def main():
     with open(args.model_config, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     dates = dict(cfg["split"][cfg["split"]["active"]])
+    if args.input is None:                                   # same sample as the data layer (data.sample)
+        name = (cfg.get("data") or {}).get("sample")
+        args.input = os.path.join(ROOT, "data", "sample", "%s_oct.csv" % name if name else "sample_oct.csv")
     k = cfg["evaluation"]["k"]
     weights = {t: float(cfg["event_weights"][t]) for t in EVENT_TYPES}
     s = rl.load_settings(args.model_config, env={})          # production defaults (filter_viewed = true)

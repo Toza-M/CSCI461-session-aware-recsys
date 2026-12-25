@@ -1,0 +1,5 @@
+sample,sampled_by,fraction,oct_rows,oct_users,oct_sessions,oct_file_mb,nov_replay_rows,nov_replay_users,nov_replay_file_mb,gold_training_events,gold_interactions,test_users,test_users_with_train_history,data_layer_s,batch_s,total_min,peak_mem_spark_worker_mib,peak_mem_spark_master_mib,oom_killed,redis_used_mb,redis_evicted,als_hitrate@10,als_ndcg@10,als_coverage,popularity_hitrate@10,co_view_hitrate@10,model
+session_1pct_oct,session,0.01,419570,87729,91608,56.1,,,15.5,,,7910,5.3%,,,,,,,,,0.1520,0.0819,0.0141,0.1140,0.1069,als_20261224_2105
+user_02,user,0.02,865348,60652,186350,115.6,237868,25361,31.7,788333,431364,10161,61.9%,109,580,11.5,3827,1943,false,130,0,0.2445,0.0962,0.0118,0.1739,0.1478,als_20261224_2310
+user_05,user,0.05,2135103,151152,462264,285,594011,63574,79,1944135,1069564,25259,62.7%,139,1130,21.2,4058,2015,false,307,0,0.2502,0.0965,0.0085,0.1755,0.1559,als_20261224_2329
+user_10,user,0.10,4263934,302215,926907,570,1182353,126683,158,3887180,2135819,50260,62.5%,294,2106,40.0,3988,1815,false,595,0,0.2436,0.0945,0.0065,0.1760,0.1575,als_20261225_0005
