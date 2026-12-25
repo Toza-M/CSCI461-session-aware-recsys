@@ -12,8 +12,14 @@ Redis keys read (CONTRACT.md section 5):
     popular           sorted set, member = product_id, written by the batch loader (Member 2)
     model:version     string, written by the batch loader (only for /health)
 
+Product details (CONTRACT.md 0.3): every item also carries name, brand, category and price, from
+PRODUCT_META_PATH (a CSV export of gold/product_meta), loaded ONCE at startup into memory. REES46 has
+no product name: `name` is a label built from brand, category and price by the data layer. A product
+missing from the file (or a missing file) gets name "Product <id>" and null details.
+
 Settings come from environment variables; the defaults equal the docker-compose values.
 """
+import csv
 import json
 import logging
 import os
@@ -28,6 +34,7 @@ REDIS_HOST = os.getenv("REDIS_HOST", "redis")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 REDIS_TIMEOUT_S = float(os.getenv("REDIS_TIMEOUT_S", "0.5"))      # per Redis call; fail fast, never hang
 REDIS_MAX_CONNECTIONS = int(os.getenv("REDIS_MAX_CONNECTIONS", "50"))
+PRODUCT_META_PATH = os.getenv("PRODUCT_META_PATH", "/app/product_meta/product_meta.csv")
 
 POPULAR_KEY = "popular"
 MODEL_VERSION_KEY = "model:version"
@@ -36,6 +43,36 @@ MAX_K = 100                                     # CONTRACT.md section 6
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("recsys-api")
+
+
+def load_product_meta(path: str) -> dict:
+    """product_id -> {name, brand, category, price} from the CSV export. Missing file -> {} (fallback labels)."""
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+    except OSError as exc:
+        log.warning("product metadata not loaded (%s): items get the label 'Product <id>'", exc)
+        return {}
+    products = {}
+    for row in rows:
+        try:
+            products[int(row["product_id"])] = {
+                "name": row["label"] or "Product %s" % row["product_id"],
+                "brand": row["brand"] or None,
+                "category": row["category_code"] or None,
+                "price": float(row["price"]) if row["price"] else None,
+            }
+        except (KeyError, ValueError):
+            continue                                   # skip a malformed row, never fail startup
+    log.info("product metadata: %d products from %s", len(products), path)
+    return products
+
+
+def describe(product_id: int, score: float, products: dict) -> dict:
+    """One response item: the contract fields plus the product details (or the fallback label)."""
+    meta = products.get(product_id) or {"name": "Product %d" % product_id, "brand": None,
+                                        "category": None, "price": None}
+    return {"product_id": product_id, "score": score, **meta}
 
 
 @asynccontextmanager
@@ -47,6 +84,7 @@ async def lifespan(app: FastAPI):
                                 max_connections=REDIS_MAX_CONNECTIONS)
     app.state.redis = redis.Redis(connection_pool=pool)
     log.info("redis pool for %s:%d (timeout %.1fs)", REDIS_HOST, REDIS_PORT, REDIS_TIMEOUT_S)
+    app.state.products = load_product_meta(PRODUCT_META_PATH)     # once, kept in memory
     yield
     pool.disconnect()
 
@@ -58,6 +96,11 @@ app = FastAPI(title="recsys-api", lifespan=lifespan)
 def get_redis(request: Request) -> redis.Redis:
     """The shared client (tests replace this function with a fake Redis)."""
     return request.app.state.redis
+
+
+def get_products(request: Request) -> dict:
+    """The product metadata loaded at startup (tests replace this function)."""
+    return getattr(request.app.state, "products", {})
 
 
 @app.middleware("http")
@@ -90,7 +133,8 @@ def health(r: redis.Redis = Depends(get_redis)):
 @app.get("/recommendations/{session_id}")
 def recommendations(session_id: str = Path(..., pattern=SESSION_ID_PATTERN),
                     k: int = Query(10, ge=1, le=MAX_K),
-                    r: redis.Redis = Depends(get_redis)):
+                    r: redis.Redis = Depends(get_redis),
+                    products: dict = Depends(get_products)):
     raw = r.get("rec:session:%s" % session_id)
     if raw is not None:
         snap = json.loads(raw)
@@ -98,7 +142,7 @@ def recommendations(session_id: str = Path(..., pattern=SESSION_ID_PATTERN),
             "session_id": session_id,
             "source": "session",
             "k": k,
-            "items": [{"product_id": int(i["product_id"]), "score": float(i["score"])} for i in snap["items"][:k]],
+            "items": [describe(int(i["product_id"]), float(i["score"]), products) for i in snap["items"][:k]],
             "model_version": snap["model_version"],
             "last_event_id": snap["last_event_id"],
             "written_at": int(snap["written_at"]),
@@ -110,7 +154,7 @@ def recommendations(session_id: str = Path(..., pattern=SESSION_ID_PATTERN),
         "session_id": session_id,
         "source": "popular",
         "k": k,
-        "items": [{"product_id": int(member), "score": float(score)} for member, score in popular],
+        "items": [describe(int(member), float(score), products) for member, score in popular],
         "model_version": None,
         "last_event_id": None,
         "written_at": None,

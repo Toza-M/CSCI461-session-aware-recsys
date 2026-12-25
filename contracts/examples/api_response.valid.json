@@ -3,11 +3,11 @@
   "source": "session",
   "k": 10,
   "items": [
-    {"product_id": 12800524, "score": 0.912},
-    {"product_id": 12800519, "score": 0.874},
-    {"product_id": 12800544, "score": 0.731},
-    {"product_id": 12801093, "score": 0.655},
-    {"product_id": 12800006, "score": 0.602}
+    {"product_id": 12800524, "score": 0.912, "name": "Samsung · smartphone · $345", "brand": "samsung", "category": "electronics.smartphone", "price": 345.0},
+    {"product_id": 12800519, "score": 0.874, "name": "Apple · smartphone · $1,029.50", "brand": "apple", "category": "electronics.smartphone", "price": 1029.5},
+    {"product_id": 12800544, "score": 0.731, "name": "Xiaomi · headphone · $19.99", "brand": "xiaomi", "category": "electronics.audio.headphone", "price": 19.99},
+    {"product_id": 12801093, "score": 0.655, "name": "Notebook · $512", "brand": null, "category": "computers.notebook", "price": 512.0},
+    {"product_id": 12800006, "score": 0.602, "name": "Product 12800006", "brand": null, "category": null, "price": null}
   ],
   "model_version": "als_20261208_1430",
   "last_event_id": "tiny:56",

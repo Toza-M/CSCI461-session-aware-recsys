@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Toza-M/CSCI461-session-aware-recsys/contracts/api_response.schema.json",
-  "title": "Response of GET /recommendations/{session_id}?k=10 (PROPOSED - owner to confirm)",
+  "title": "Response of GET /recommendations/{session_id}?k=10 (contract 0.3, PROPOSED - owner to confirm)",
   "description": "Owner: API (Member 4). Consumers: dashboard, evaluation. source=session when rec:session:{session_id} exists in Redis; source=popular (fallback from the popular key) otherwise. See docs/CONTRACT.md section 6.",
   "type": "object",
   "additionalProperties": false,
@@ -17,10 +17,14 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["product_id", "score"],
+        "required": ["product_id", "score", "name", "brand", "category", "price"],
         "properties": {
           "product_id": {"type": "integer", "minimum": 0},
-          "score": {"type": "number"}
+          "score": {"type": "number"},
+          "name": {"description": "Readable label built from brand, category and price (REES46 has no product name); 'Product <id>' when unknown. Added in contract 0.3.", "type": "string", "minLength": 1},
+          "brand": {"description": "REES46 brand, or null. Added in 0.3.", "type": ["string", "null"]},
+          "category": {"description": "REES46 category_code (e.g. electronics.smartphone), or null. Added in 0.3.", "type": ["string", "null"]},
+          "price": {"description": "Last known price, or null. Added in 0.3.", "type": ["number", "null"], "minimum": 0}
         }
       }
     },

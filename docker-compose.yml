@@ -287,6 +287,10 @@ services:
     environment:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      PRODUCT_META_PATH: /app/product_meta/product_meta.csv   # labels for the items (contract 0.3)
+    volumes:
+      # git-ignored export of gold/product_meta (scripts/export_product_meta.sh); missing file -> "Product <id>"
+      - ./data/product_meta:/app/product_meta:ro
     depends_on:
       redis:
         condition: service_healthy
